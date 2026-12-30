@@ -38,7 +38,7 @@ Keep the submitted address for delivery. Use the canonical form for comparison. 
 Requires PHP 8.4 or later in the 8.x series and the `intl`, `mbstring`, `filter` and `hash` extensions. Supports Laravel 12 and 13. Enable `openssl` for SMTP with STARTTLS.
 
 ```bash
-composer require p5ych0/email-validator:^0.1.0
+composer require p5ych0/email-validator:^0.1.1
 ```
 
 To install the tagged release directly from GitHub, register the repository before running the command above.
@@ -49,11 +49,21 @@ composer config repositories.p5ych0-email-validator vcs https://github.com/p5ych
 
 Laravel discovers the service provider, the `EmailValidator` facade and the `safe_email` rule. If discovery is disabled, register `P5ych0\EmailValidator\EmailValidationServiceProvider::class` in `bootstrap/providers.php`. The package has no migrations.
 
-To customize the defaults, run `php artisan vendor:publish --tag=email-validator-config` and edit `config/email-validator.php`. Standalone PHP callers can pass the same settings to `new EmailValidator($config)`.
+### Publish the configuration
+
+Run this command in your Laravel application to customize the defaults.
+
+```bash
+php artisan vendor:publish --tag=email-validator-config
+```
+
+Edit `config/email-validator.php` in the application. Repeating the command skips an existing file. Using `--force` replaces your settings with the package defaults. If you cache configuration, rebuild it with `php artisan config:cache` after editing and restart long-running workers.
+
+See [custom domain rules](#custom-domain-rules) for examples. Standalone PHP callers can pass the same settings to `new EmailValidator($config)`.
 
 ## Validate in Laravel
 
-Use the rule for a simple pass or fail decision.
+The default `safe_email` error is `The :attribute field must be a valid email address.` Laravel substitutes the field name. Supply a custom message for a specific field as shown below.
 
 ```php
 use P5ych0\EmailValidator\EmailValidator;
@@ -142,6 +152,31 @@ $validator->canonicalize('info@bücher.de');               // info@xn--bcher-kva
 - On `proton.me`, `protonmail.com`, `protonmail.ch` and `pm.me` the local part also ignores hyphens and underscores. The four domains remain separate.
 - Other domains keep the local part exactly as entered unless you configure a rule for that exact domain. An MX pointing to Google Workspace is insufficient evidence that dots are insignificant.
 - Domain names become lowercase ASCII using IDNA. Provider rules apply to the submitted domain. DNS and SMTP use that domain even when its canonical spelling differs.
+
+### Custom domain rules
+
+Add entries to `domain_rules` in the [published configuration](#publish-the-configuration). Each key matches one exact domain, after lowercasing and IDNA conversion. Configure subdomains separately.
+
+```php
+'domain_rules' => [
+    'example.org' => ['lowercase', 'strip_plus'],
+    'mail.example.net' => ['ignore_dots', 'ignore_dashes', 'ignore_underscores'],
+],
+```
+
+With these settings, the same local part produces different comparison keys.
+
+```php
+$validator->canonicalize('Jane.Doe+news@example.org');      // jane.doe@example.org
+$validator->canonicalize('Jane.Doe+news@sub.example.org');  // Jane.Doe+news@sub.example.org
+$validator->canonicalize('Jane.Doe+news@mail.example.net'); // JaneDoe+news@mail.example.net
+```
+
+- `strip_plus` removes the first `+` and everything after it.
+- `ignore_dots`, `ignore_dashes` and `ignore_underscores` remove `.`, `-` and `_` respectively.
+- `lowercase` converts the local part to lowercase.
+
+Only enable a transformation when the provider delivers the variants to the same mailbox. New domains leave built-in rules intact. An entry for a Proton Mail domain replaces that domain's rules. Gmail and Googlemail have a fixed policy and reject overrides. Review existing canonical addresses and fingerprints before changing a rule.
 
 ## Fingerprints
 
@@ -279,13 +314,10 @@ return [
     'check_smtp' => false,
     'check_smtp_recipient' => false,
     'protected_domains' => ['company.org'],
-    'domain_rules' => ['company.org' => ['strip_plus', 'lowercase']],
     'blocked_domains' => ['temporary.example.org'],
     'allowed_domains' => ['support.temporary.example.org'],
 ];
 ```
-
-Available provider rules are `strip_plus`, `lowercase`, `ignore_dots`, `ignore_dashes` and `ignore_underscores`. Use only rules confirmed for that exact domain. Recheck existing canonical values before changing a policy.
 
 Local allow and block entries apply to subdomains. The most specific local entry wins and an allow entry wins a tie. These lists only affect disposable-domain filtering. For private TLDs you can disable `check_tld`. To keep all checks offline, disable `check_dns`.
 
