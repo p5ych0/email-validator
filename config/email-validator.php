@@ -30,9 +30,12 @@ return [
     // Extra names checked by ICU for visually similar spellings.
     'protected_domains' => [],
 
-    // Apply only to the exact domain. Unknown domains always preserve the local part.
+    // Add one list per exact domain. Subdomains need their own entries.
+    // Available rules: lowercase, strip_plus, ignore_dots, ignore_dashes, ignore_underscores.
+    // Use only transformations the provider treats as equivalent. Gmail and Googlemail are fixed.
     'domain_rules' => [
-        // 'company.org' => ['lowercase', 'strip_plus', 'ignore_dots'],
+        // 'example.org' => ['lowercase', 'strip_plus'],
+        // 'mail.example.net' => ['ignore_dots', 'ignore_dashes', 'ignore_underscores'],
     ],
 
     // Local exceptions and additions to the Composer-managed disposable domain list.

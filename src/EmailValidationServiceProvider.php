@@ -42,6 +42,6 @@ final class EmailValidationServiceProvider extends ServiceProvider
                 $value,
                 $parameters === [] ? null : $parameters,
             );
-        }, 'Укажіть коректну адресу електронної пошти для поля :attribute.');
+        }, 'The :attribute field must be a valid email address.');
     }
 }
