@@ -6,14 +6,17 @@ namespace P5ych0\EmailValidator\Tests;
 
 use Illuminate\Config\Repository;
 use Illuminate\Container\Container;
-use Illuminate\Translation\ArrayLoader;
+use Illuminate\Filesystem\Filesystem;
+use Illuminate\Translation\FileLoader;
 use Illuminate\Translation\Translator;
 use Illuminate\Validation\Factory;
 use P5ych0\EmailValidator\Dns\MailDomainChecker;
 use P5ych0\EmailValidator\EmailValidationServiceProvider;
 use P5ych0\EmailValidator\EmailValidator;
 use P5ych0\EmailValidator\Facades\Validator;
+use P5ych0\EmailValidator\ValidationResult;
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
 
 final class LaravelTest extends TestCase
 {
@@ -30,12 +33,20 @@ final class LaravelTest extends TestCase
             {
                 return '/app/config/' . $file;
             }
+
+            public function langPath(string $file): string
+            {
+                return '/app/lang/' . $file;
+            }
         };
         $app->instance('config', new Repository(['email-validator' => $config]));
         $app->instance(MailDomainChecker::class, new MailDomainChecker(static function ($name, $type) {
             return $type === DNS_MX ? [] : [['ip' => '192.0.2.5']];
         }));
-        $factory = new Factory(new Translator(new ArrayLoader(), 'en'), $app);
+        $translator = new Translator(new FileLoader(new Filesystem(), []), 'en');
+        $translator->setFallback('en');
+        $app->instance('translator', $translator);
+        $factory = new Factory($translator, $app);
         $provider = new EmailValidationServiceProvider($app);
         $provider->register();
         $provider->boot($factory);
@@ -53,6 +64,81 @@ final class LaravelTest extends TestCase
 
         $custom = $factory->make($data, $rules, ['contact.safe_email' => 'Please check your email address.']);
         self::assertSame('Please check your email address.', $custom->errors()->first('contact'));
+    }
+
+    public function testRuleUsesTheLocaleAtValidationTimeAndRespectsTheFallback(): void
+    {
+        [$app, $factory] = $this->bootProvider();
+        $validator = $factory->make(
+            ['contact' => 'wrong'],
+            ['contact' => 'safe_email:syntax'],
+            [],
+            ['contact' => 'email'],
+        );
+
+        $app['translator']->setLocale('uk');
+        self::assertTrue($validator->fails());
+        self::assertSame('Укажіть коректну адресу електронної пошти в полі «email».', $validator->errors()->first('contact'));
+        $app['translator']->setLocale('en');
+        self::assertTrue($validator->fails());
+        self::assertSame('The email field must be a valid email address.', $validator->errors()->first('contact'));
+
+        $app['translator']->setLocale('fr');
+        $app['translator']->setFallback('uk');
+        self::assertTrue($validator->fails());
+        self::assertSame('Укажіть коректну адресу електронної пошти в полі «email».', $validator->errors()->first('contact'));
+        $app['translator']->setFallback('de');
+        self::assertTrue($validator->fails());
+        self::assertSame('The email field must be a valid email address.', $validator->errors()->first('contact'));
+    }
+
+    public function testApplicationTranslationsAndFieldOverridesHavePriority(): void
+    {
+        [$app, $factory] = $this->bootProvider();
+        $translator = $app['translator'];
+        $translator->setLocale('fr');
+        $translator->addLines(['validation.safe_email' => 'Check :attribute.'], 'fr', 'email-validator');
+        $data = ['email' => 'test@mailinator.com'];
+        $rules = ['email' => 'safe_email:disposable'];
+        self::assertSame('Check email.', $factory->make($data, $rules)->errors()->first('email'));
+
+        $translator->addLines(['validation.safe_email' => 'Application message.'], 'fr');
+        self::assertSame('Application message.', $factory->make($data, $rules)->errors()->first('email'));
+        $custom = $factory->make($data, $rules, ['email.safe_email' => 'Field message.']);
+        self::assertSame('Field message.', $custom->errors()->first('email'));
+    }
+
+    public function testExplicitValidatorFallbackSurvivesLocaleChanges(): void
+    {
+        [$app, $factory] = $this->bootProvider();
+        $validator = $factory->make(['email' => 'bad'], ['email' => 'safe_email:syntax']);
+        $validator->setFallbackMessages(['safe_email' => 'Please check :attribute.']);
+        self::assertSame('Please check email.', $validator->errors()->first('email'));
+
+        $app['translator']->setLocale('uk');
+        self::assertTrue($validator->fails());
+        self::assertSame('Please check email.', $validator->errors()->first('email'));
+    }
+
+    public function testPublishedTranslationsCoverEveryFailureReason(): void
+    {
+        [$app] = $this->bootProvider();
+        $published = EmailValidationServiceProvider::pathsToPublish(
+            EmailValidationServiceProvider::class,
+            'email-validator-translations',
+        );
+        self::assertSame(['/app/lang/vendor/email-validator'], array_values($published));
+        $reasons = (new ReflectionClass(ValidationResult::class))->getConstants();
+        foreach (['en', 'uk'] as $locale) {
+            $lines = require array_key_first($published) . "/$locale/validation.php";
+            self::assertStringContainsString(':attribute', $lines['safe_email']);
+            self::assertEqualsCanonicalizing(array_values($reasons), array_keys($lines['reasons']));
+            foreach ($reasons as $reason) {
+                $key = 'email-validator::validation.reasons.' . $reason;
+                self::assertNotEmpty($lines['reasons'][$reason]);
+                self::assertSame($lines['reasons'][$reason], $app['translator']->get($key, [], $locale, false));
+            }
+        }
     }
 
     public function testLaravelConfigurationExtendsCanonicalizationByExactDomain(): void

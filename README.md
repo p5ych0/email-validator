@@ -38,7 +38,7 @@ Keep the submitted address for delivery. Use the canonical form for comparison. 
 Requires PHP 8.4 or later in the 8.x series and the `intl`, `mbstring`, `filter` and `hash` extensions. Supports Laravel 12 and 13. Enable `openssl` for SMTP with STARTTLS.
 
 ```bash
-composer require p5ych0/email-validator:^0.1.1
+composer require p5ych0/email-validator:^0.1.2
 ```
 
 To install the tagged release directly from GitHub, register the repository before running the command above.
@@ -63,7 +63,7 @@ See [custom domain rules](#custom-domain-rules) for examples. Standalone PHP cal
 
 ## Validate in Laravel
 
-The default `safe_email` error is `The :attribute field must be a valid email address.` Laravel substitutes the field name. Supply a custom message for a specific field as shown below.
+The `safe_email` rule uses the [active Laravel locale](#localized-validation-messages). Laravel substitutes the field name for `:attribute`. To override the message for a single field, provide a custom message as shown below.
 
 ```php
 use P5ych0\EmailValidator\EmailValidator;
@@ -99,6 +99,52 @@ $canonical = $result->canonical();
 ```
 
 `isValid($email)` returns a boolean. On a successful result `reason()` returns `null`. On failure `canonical()` returns `null`.
+
+## Localized validation messages
+
+The package includes English (`en`) and Ukrainian (`uk`). Both work without publishing files. Set the application locale in Laravel or switch it for a request before validation.
+
+```php
+use Illuminate\Support\Facades\App;
+
+App::setLocale('uk');
+$request->validate(['email' => ['required', 'safe_email']]);
+```
+
+The rule resolves its message when validation fails. Laravel's inline messages and application validation translations take priority. If the package translation is missing, the rule tries the configured fallback locale and finally English.
+
+### Customize translations
+
+To copy the bundled messages into your application, run the following command.
+
+```bash
+php artisan vendor:publish --tag=email-validator-translations
+```
+
+Edit `lang/vendor/email-validator/{locale}/validation.php`. To add another language, create the same file for that locale. You can override just the keys you need. Publishing again skips existing files unless you pass `--force`. The configuration has a separate [publish tag](#publish-the-configuration).
+
+### Translate a failure reason
+
+The rule shows a general message to avoid disclosing mailbox details. For a more specific explanation, translate the stable code from `check()` in your application.
+
+```php
+$result = $validator->check($email);
+if (!$result->isValid()) {
+    $message = __('email-validator::validation.reasons.' . $result->reason());
+}
+```
+
+In standalone PHP, use your application's translator or load a bundled catalog directly. The [English catalog](lang/en/validation.php) lists every reason key.
+
+```php
+use Composer\InstalledVersions;
+
+$path = InstalledVersions::getInstallPath('p5ych0/email-validator');
+$catalog = require $path . '/lang/uk/validation.php';
+$message = $result->isValid() ? null : $catalog['reasons'][$result->reason()];
+```
+
+Reason codes, SMTP statuses and developer exceptions do not change with the locale.
 
 ## Choose checks per validation
 
