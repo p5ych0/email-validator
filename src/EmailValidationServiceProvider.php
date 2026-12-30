@@ -6,12 +6,16 @@ namespace P5ych0\EmailValidator;
 
 use Illuminate\Contracts\Validation\Factory;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Validation\Validator;
 use P5ych0\EmailValidator\Dns\MailDomainChecker;
 use P5ych0\EmailValidator\Smtp\SmtpProbe;
+use WeakMap;
 
 final class EmailValidationServiceProvider extends ServiceProvider
 {
     private const string CONFIG = __DIR__ . '/../config/email-validator.php';
+    private const string LANG = __DIR__ . '/../lang';
+    private const string MESSAGE = 'email-validator::validation.safe_email';
 
     public function register(): void
     {
@@ -31,17 +35,45 @@ final class EmailValidationServiceProvider extends ServiceProvider
 
     public function boot(Factory $factory): void
     {
+        $this->loadTranslationsFrom(self::LANG, 'email-validator');
+
         if ($this->app->runningInConsole()) {
             $this->publishes([
                 self::CONFIG => $this->app->configPath('email-validator.php'),
             ], 'email-validator-config');
+            $this->publishes([
+                self::LANG => $this->app->langPath('vendor/email-validator'),
+            ], 'email-validator-translations');
         }
 
-        $factory->extend('safe_email', function ($attribute, $value, array $parameters): bool {
-            return is_string($value) && $this->app->make(EmailValidator::class)->isValid(
+        // Refresh only our own fallback on repeated validation, without retaining validators in long-lived workers.
+        $defaults = new WeakMap();
+        $factory->extend('safe_email', function (
+            $attribute,
+            $value,
+            array $parameters,
+            Validator $validator,
+        ) use ($defaults): bool {
+            $valid = is_string($value) && $this->app->make(EmailValidator::class)->isValid(
                 $value,
                 $parameters === [] ? null : $parameters,
             );
-        }, 'The :attribute field must be a valid email address.');
+
+            if ($valid) {
+                return true;
+            }
+
+            $current = $validator->fallbackMessages['safe_email'] ?? null;
+            if ($current === null || $current === ($defaults[$validator] ?? null)) {
+                $translator = $validator->getTranslator();
+                $message = $translator->get(self::MESSAGE);
+                $defaults[$validator] = $message === self::MESSAGE
+                    ? $translator->get(self::MESSAGE, [], 'en')
+                    : $message;
+                $validator->fallbackMessages['safe_email'] = $defaults[$validator];
+            }
+
+            return false;
+        });
     }
 }
