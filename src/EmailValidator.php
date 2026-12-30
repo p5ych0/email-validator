@@ -1,0 +1,138 @@
+<?php
+
+declare(strict_types=1);
+
+namespace P5ych0\EmailValidator;
+
+use InvalidArgumentException;
+use P5ych0\EmailValidator\Disposable\DisposableDomains;
+use P5ych0\EmailValidator\Dns\MailDomainChecker;
+use P5ych0\EmailValidator\Exception\BadDomainTLD;
+use P5ych0\EmailValidator\Exception\EmailValidationException;
+use P5ych0\EmailValidator\Exception\InvalidAddress;
+use P5ych0\EmailValidator\Exception\InvalidDomain;
+use P5ych0\EmailValidator\Exception\SuspiciousAddress;
+use P5ych0\EmailValidator\Smtp\SmtpCheck;
+use P5ych0\EmailValidator\Smtp\SmtpProbe;
+
+final readonly class EmailValidator
+{
+    private Canonicalizer $canonicalizer;
+    private FingerprintEncoder $fingerprintEncoder;
+    private DisposableDomains $disposable;
+    private MailDomainChecker $dns;
+    private CheckSet $defaults;
+    private ?SmtpCheck $smtp;
+
+    public function __construct(
+        array $config = [],
+        ?MailDomainChecker $dns = null,
+        ?SmtpProbe $smtp = null,
+    ) {
+        $config += require __DIR__ . '/../config/email-validator.php';
+        $this->fingerprintEncoder = new FingerprintEncoder(
+            $config['fingerprint_format'],
+            $config['fingerprint_length'],
+        );
+        $this->canonicalizer = new Canonicalizer($config['domain_rules'], $config['protected_domains']);
+        $this->disposable = new DisposableDomains(
+            $config['blocked_domains'],
+            $config['allowed_domains'],
+        );
+        $this->defaults = CheckSet::fromConfig($config);
+        $this->dns = $dns ?? new MailDomainChecker();
+        $this->smtp = $this->defaults->smtp
+            ? new SmtpCheck(
+                $smtp ?? new SmtpProbe(),
+                $config['smtp_ehlo_domain'],
+                $config['smtp_timeout_ms'],
+                allowPlaintext: $config['smtp_tls_mode'] === 'opportunistic',
+            )
+            : null;
+    }
+
+    /**
+     * Check syntax and spoofing offline, independently of DNS and disposable status.
+     *
+     * @throws EmailValidationException
+     */
+    public function canonicalize(string $email): string
+    {
+        return $this->canonicalizer->parse($email)['canonical'];
+    }
+
+    /**
+     * Return the configured HMAC-SHA-256 fingerprint of an already canonical address.
+     * The default is 32 lowercase hexadecimal characters.
+     *
+     * @throws InvalidArgumentException If the address would change or the key is shorter than 32 bytes.
+     * @throws EmailValidationException If the address fails local syntax or spoof checks.
+     */
+    public function fingerprint(
+        #[\SensitiveParameter] string $email,
+        #[\SensitiveParameter] string $key,
+    ): string {
+        if (strlen($key) < 32) {
+            throw new InvalidArgumentException('Use a dedicated secret of at least 32 random bytes.');
+        }
+
+        if ($this->canonicalize($email) !== $email) {
+            throw new InvalidArgumentException('Pass an already canonical address to fingerprint().');
+        }
+
+        return $this->fingerprintEncoder->encode(hash_hmac('sha256', $email, $key, binary: true));
+    }
+
+    /** @param list<Check|string>|null $checks */
+    public function isValid(string $email, ?array $checks = null): bool
+    {
+        return $this->check($email, $checks)->isValid();
+    }
+
+    /**
+     * @param list<Check|string>|null $checks Null uses the configured defaults. An empty list checks syntax only.
+     * @throws InvalidArgumentException For unknown checks or a disabled network dependency.
+     */
+    public function check(string $email, ?array $checks = null): ValidationResult
+    {
+        $selected = $this->defaults->select($checks);
+        try {
+            $address = $this->canonicalizer->parse($email, $selected->tld, $selected->spoof);
+        } catch (BadDomainTLD $e) {
+            return ValidationResult::rejected(ValidationResult::UNKNOWN_TLD);
+        } catch (InvalidDomain $e) {
+            return ValidationResult::rejected(ValidationResult::INVALID_DOMAIN);
+        } catch (SuspiciousAddress $e) {
+            return ValidationResult::rejected(ValidationResult::SUSPICIOUS);
+        } catch (InvalidAddress $e) {
+            return ValidationResult::rejected(ValidationResult::INVALID_ADDRESS);
+        }
+
+        if ($selected->disposable && $this->disposable->contains($address['domain'])) {
+            return ValidationResult::rejected(ValidationResult::DISPOSABLE);
+        }
+
+        if (!$selected->dns) {
+            return ValidationResult::accepted($address['canonical']);
+        }
+
+        $addresses = $this->dns->routes($address['domain']);
+        if (!$addresses->valid()) {
+            return ValidationResult::rejected(match ($addresses->getReturn()) {
+                MailDomainChecker::TEMPORARY => ValidationResult::DNS_TEMPORARY,
+                MailDomainChecker::NULL_MX => ValidationResult::NULL_MX,
+                MailDomainChecker::INVALID => ValidationResult::NO_MAIL,
+            });
+        }
+
+        if (!$selected->smtp) {
+            return ValidationResult::accepted($address['canonical']);
+        }
+
+        return $this->smtp->validate(
+            $addresses,
+            $address['canonical'],
+            $selected->smtpRecipient ? $address['original'] : null,
+        );
+    }
+}

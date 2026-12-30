@@ -1,0 +1,315 @@
+# Laravel Email Validator
+
+[![PHP 8.4+](https://img.shields.io/badge/PHP-8.4%2B-555b94)](https://www.php.net/)
+[![Laravel 12 and 13](https://img.shields.io/badge/Laravel-12%20%7C%2013-d54432)](https://laravel.com/)
+[![License MIT](https://img.shields.io/badge/license-MIT-28755e)](LICENSE)
+
+`p5ych0/email-validator` checks email addresses during registration in Laravel or standalone PHP. Detect disposable and temporary email domains, flag Unicode lookalikes, check DNS and MX records, and optionally ask a mail server about a recipient over SMTP.
+
+Use email normalization to spot duplicate registrations. Gmail dots and plus addressing are handled by provider-specific rules. Proton Mail has its own rules. The original address stays available for delivery.
+
+## Quick start
+
+```php
+$request->validate([
+    'email' => ['required', 'string', 'safe_email:tld,spoof,disposable'],
+]);
+```
+
+This rule runs locally. Use `safe_email` for the configured defaults, which also check DNS. SMTP is off by default. [Choose checks per field or PHP call](#choose-checks-per-validation).
+
+To get the canonical address or a failure reason, call the validator directly.
+
+```php
+use P5ych0\EmailValidator\EmailValidator;
+
+$validator = new EmailValidator(['check_dns' => false]);
+$result = $validator->check('Jane.Doe+promo@googlemail.com');
+
+$result->isValid();    // true
+$result->canonical();  // janedoe@gmail.com
+$result->reason();     // null
+```
+
+Keep the submitted address for delivery. Use the canonical form for comparison. Confirm ownership with a verification email before granting a bonus, linking accounts or changing access.
+
+## Installation
+
+Requires PHP 8.4 or later in the 8.x series and the `intl`, `mbstring`, `filter` and `hash` extensions. Supports Laravel 12 and 13. Enable `openssl` for SMTP with STARTTLS.
+
+```bash
+composer require p5ych0/email-validator:^0.1.0
+```
+
+To install the tagged release directly from GitHub, register the repository before running the command above.
+
+```bash
+composer config repositories.p5ych0-email-validator vcs https://github.com/p5ych0/email-validator.git
+```
+
+Laravel discovers the service provider, the `EmailValidator` facade and the `safe_email` rule. If discovery is disabled, register `P5ych0\EmailValidator\EmailValidationServiceProvider::class` in `bootstrap/providers.php`. The package has no migrations.
+
+To customize the defaults, run `php artisan vendor:publish --tag=email-validator-config` and edit `config/email-validator.php`. Standalone PHP callers can pass the same settings to `new EmailValidator($config)`.
+
+## Validate in Laravel
+
+Use the rule for a simple pass or fail decision.
+
+```php
+use P5ych0\EmailValidator\EmailValidator;
+
+$data = $request->validate([
+    'email' => ['bail', 'required', 'string', 'safe_email'],
+], [
+    'email.safe_email' => 'Please check your email address.',
+]);
+
+$original = $data['email'];
+$canonical = app(EmailValidator::class)->canonicalize($original);
+```
+
+When temporary network failures need a separate response, use `check()` once and skip `safe_email` for that request. Both call the same validation pipeline. Calling both repeats the network checks.
+
+```php
+use Illuminate\Validation\ValidationException;
+use P5ych0\EmailValidator\EmailValidator;
+
+$data = $request->validate(['email' => ['required', 'string']]);
+$result = app(EmailValidator::class)->check($data['email']);
+
+if ($result->isRetryable()) {
+    return response()->json(['message' => 'Please try again later.'], 503);
+}
+
+if (!$result->isValid()) {
+    throw ValidationException::withMessages(['email' => 'Please check your email address.']);
+}
+
+$canonical = $result->canonical();
+```
+
+`isValid($email)` returns a boolean. On a successful result `reason()` returns `null`. On failure `canonical()` returns `null`.
+
+## Choose checks per validation
+
+A plain `safe_email` rule uses the configured defaults. Add a comma-separated list to choose the checks for one field.
+
+```php
+$request->validate([
+    'contact' => ['required', 'string', 'safe_email:syntax'],
+    'email' => ['required', 'string', 'safe_email:tld,spoof,disposable,dns'],
+]);
+```
+
+The same selection works with `check()` and `isValid()`. Use strings or the `Check` enum.
+
+```php
+use P5ych0\EmailValidator\Check;
+use P5ych0\EmailValidator\EmailValidator;
+
+$validator = app(EmailValidator::class);
+$result = $validator->check($email, checks: ['tld', 'spoof', 'disposable']);
+$valid = $validator->isValid($email, checks: [Check::Tld, Check::Spoof, Check::Disposable]);
+```
+
+Each call above runs locally. The selection applies to that call only, including when using the Laravel singleton or facade. Choose the list in application code. Never let registration requests choose which checks to skip.
+
+- Omit `checks` or use `null` for the configured defaults. An explicit list replaces those defaults. Names are case-insensitive and duplicates run once.
+- `safe_email:syntax`, `checks: ['syntax']` and `checks: []` run only the mandatory checks. Address syntax, length, IDNA processing, provider syntax and canonicalization always apply.
+- `tld`, `spoof` and `disposable` select local checks independently of their defaults. An explicit list skips any of these checks that it omits.
+- `dns` checks mail routing. It never enables SMTP on its own.
+- `smtp` includes DNS and checks the server greeting and EHLO. It sends no recipient address.
+- `smtp_recipient` includes DNS and SMTP and requests a recipient check for the original address. An `unknown` recipient status allows registration.
+
+Each network stage requires its configuration flag. For example, `smtp_recipient` requires `check_dns`, `check_smtp` and `check_smtp_recipient` to be enabled. Missing permissions, unknown names and malformed lists raise `InvalidArgumentException` before network access.
+
+`canonicalize()` and `fingerprint()` always apply spoof protection. A successful validation that skipped `spoof` can still produce an address that these methods reject.
+
+## Canonical addresses
+
+Email canonicalization maps equivalent aliases to a single comparison key. Keep that key separate from the address used to send mail.
+
+`canonicalize()` checks syntax and suspicious characters locally. It runs independently of TLD and disposable-domain lists, DNS and SMTP. Invalid input raises `P5ych0\EmailValidator\Exception\EmailValidationException` or a subclass.
+
+```php
+$validator->canonicalize('Jane.Doe+promo@googlemail.com'); // janedoe@gmail.com
+$validator->canonicalize('Jane.Doe+promo@company.org');    // Jane.Doe+promo@company.org
+$validator->canonicalize('J_ane-D.oe+promo@proton.me');    // janedoe@proton.me
+$validator->canonicalize('info@bücher.de');               // info@xn--bcher-kva.de
+```
+
+- Gmail and Googlemail share the same fixed policy. Both map to `gmail.com`. Case, dots and the first plus sign with its suffix are ignored.
+- On `proton.me`, `protonmail.com`, `protonmail.ch` and `pm.me` the local part also ignores hyphens and underscores. The four domains remain separate.
+- Other domains keep the local part exactly as entered unless you configure a rule for that exact domain. An MX pointing to Google Workspace is insufficient evidence that dots are insignificant.
+- Domain names become lowercase ASCII using IDNA. Provider rules apply to the submitted domain. DNS and SMTP use that domain even when its canonical spelling differs.
+
+## Fingerprints
+
+`fingerprint()` accepts an **already canonical** address and a dedicated key of at least 32 bytes. It checks the input against the active canonicalization policy and requires byte-for-byte equality. Passing `Jane.Doe+promo@googlemail.com` directly raises `InvalidArgumentException`. A short key raises the same exception. Malformed or suspicious addresses raise `EmailValidationException`. No network access is involved.
+
+By default `fingerprint()` returns a PHP `string` of **32 lowercase hexadecimal characters**. Set the output format and character count in `config/email-validator.php`, or pass the same options to the constructor.
+
+```php
+return [
+    'fingerprint_format' => 'hex',
+    'fingerprint_length' => 32,
+];
+```
+
+The algorithm stays HMAC-SHA-256. The package takes the leading bytes of the digest and encodes them in the requested format. The configured length counts characters in the returned string. At 32 characters, hex encodes 16 bytes and Base64URL encodes 24 bytes.
+
+This example uses a public, 32-byte ASCII test key. Pass the characters literally, without hex decoding.
+
+```php
+use P5ych0\EmailValidator\EmailValidator;
+
+$validator = new EmailValidator();
+$canonical = $validator->canonicalize('Jane.Doe+promo@googlemail.com');
+$key = '0123456789abcdef0123456789abcdef'; // Example only
+
+$validator->fingerprint($canonical, $key);
+// c262e6a69656c785042642a12b70b77d
+
+$url = new EmailValidator(['fingerprint_format' => 'base64url']);
+$url->fingerprint($canonical, $key);
+// wmLmppZWx4UEJkKhK3C3fZT_1YVkCUFy
+```
+
+### Supported formats and lengths
+
+The package supports 16 through 32 whole digest bytes. Format names are case-insensitive. Supply the character count as an integer.
+
+- `hex` supports even lengths from 32 through 64. The default matches `^[0-9a-f]{32}$`.
+- `base64url` uses `A-Z`, `a-z`, `0-9`, `-` and `_` without `=` padding. Supported lengths are 22 through 43 except 25, 29, 33, 37 and 41. Use case-sensitive comparisons and a case-sensitive database index.
+
+The validator throws `InvalidArgumentException` at construction for unsupported formats, non-integer lengths or lengths that cannot encode the allowed number of whole bytes. See [HMAC truncation](https://www.rfc-editor.org/rfc/rfc2104.html#section-5) and [Base64URL encoding](https://www.rfc-editor.org/rfc/rfc4648.html#section-5).
+
+### Changing fingerprint settings
+
+Set `fingerprint_format` to `hex` and `fingerprint_length` to `64` to keep the full digest. With the same canonical address and key, the default value equals the first 32 characters of that hex string. A change of format or length changes the lookup key. Update stored fingerprints and their indexes consistently before switching readers. Check for duplicate values before enforcing a unique index. Clear or rebuild Laravel's configuration cache and restart long-running workers after configuration changes.
+
+For production, generate a dedicated key once with `random_bytes(32)`, store it in a secret manager and reuse it for every comparison. Rotating the key requires recomputing stored fingerprints. If you skipped `spoof` during validation, `fingerprint()` may still reject a suspicious canonical address.
+
+For strict uniqueness, enforce a bytewise unique constraint on the canonical address, for example PostgreSQL `text COLLATE "C"` or MySQL `VARBINARY(254)`. For one bonus per campaign, use `UNIQUE (campaign_id, email_canonical)`. Handle concurrent inserts at the database boundary. No fixed-length digest, including MD5 or HMAC-SHA-256, guarantees uniqueness. If using a digest for lookup, compare the canonical strings on a match. A matching fingerprint alone never proves account ownership.
+
+## Validation order and failure reasons
+
+Selected checks run in the order below, regardless of the order in the list. Validation stops at the first failure.
+
+1. `invalid_address` or `invalid_domain` covers unsupported syntax, invalid IDNA and length limits. The local part may contain Unicode and is limited to 64 bytes. The entire address is limited to 254 bytes with an ASCII domain. Display names, comments, whitespace, quoted local parts and IP literals are rejected.
+2. `unknown_tld` rejects unknown top-level domains such as `.con` before loading the disposable list or performing network I/O.
+3. `suspicious` flags possible impersonation. ICU checks the local part and domain labels, including decoded Punycode. Lookalike checks include Gmail, Googlemail, Proton, Outlook, Hotmail, iCloud, Yahoo and additional protected domains. False positives and missed impersonations are possible.
+4. `disposable` indicates a match on a domain or parent domain at a label boundary. The list can be incomplete.
+5. `null_mx` means the domain explicitly declines mail. `no_mail` means no usable mail route was found. `dns_temporary` means resolution failed or the MX lookup limit prevented a decision.
+6. With the greeting check alone, `smtp_no_public_route` means all candidate addresses were excluded by the IP policy. `smtp_unavailable` means the greeting or EHLO exchange could not be confirmed.
+7. With the recipient check enabled, only an explicit negative mailbox response at the recipient stage yields `recipient_rejected`. An inconclusive SMTP result allows registration.
+
+Only `dns_temporary` and `smtp_unavailable` set `isRetryable()` to `true`.
+
+## Optional SMTP check
+
+Both SMTP settings default to `false`. Set them in `config/email-validator.php` or the constructor configuration. Only literal booleans enable these checks. Request parameters have no effect on the configuration.
+
+```php
+return [
+    'check_dns' => true,
+    'check_smtp' => true,
+    'check_smtp_recipient' => true,
+    'smtp_tls_mode' => 'required',
+    'smtp_ehlo_domain' => 'mail.example.org',
+    'smtp_timeout_ms' => 3000,
+];
+```
+
+Replace `mail.example.org` with your own fully qualified client hostname. Choose an integer timeout from 100 to 10000 milliseconds.
+
+- With `check_dns` or `check_smtp` disabled, no SMTP connections are made.
+- With `check_smtp` enabled and `check_smtp_recipient` disabled, the client checks only the greeting and EHLO reply. The server sees the client IP and EHLO name. No mailbox is transmitted.
+- With both SMTP settings enabled, the recipient check uses the same connection. A failed SMTP handshake, timeout, policy refusal, unavailable public route or TLS failure yields `unknown`. The registration rule still passes if all prior checks passed.
+
+The resolver considers up to three distinct MX hosts in preference order. It falls back to A and AAAA on the submitted domain only when there is no MX record. The client uses the resolved addresses directly, skips private and special-use addresses and attempts up to three distinct public IPs on TCP port 25. Connection attempts share one time budget. System DNS queries have separate timeouts.
+
+### TLS policy for the recipient check
+
+`smtp_tls_mode` affects only an explicitly enabled recipient check. It cannot enable DNS, SMTP or the recipient check by itself.
+
+- `required` is the default. A server without STARTTLS yields `unknown` and never receives the address. Registration can continue if the other checks passed.
+- `opportunistic` allows the original address to be transmitted in plaintext only when the server does not advertise STARTTLS. Set `'smtp_tls_mode' => 'opportunistic'` in the application configuration to opt in. Any other value keeps the default policy.
+
+Both modes require a successful TLS handshake whenever STARTTLS is advertised. The client uses OpenSSL with TLS 1.2 or newer, verifies the certificate against the selected mail exchanger and repeats EHLO after TLS. A refused upgrade or a certificate error yields `unknown` without a plaintext retry.
+
+In opportunistic mode the absence of STARTTLS cannot be authenticated. A network intermediary could hide the offer or observe the submitted address and alter an unencrypted reply. Keep `required` if confidentiality or reply integrity matters. See [RFC 8461, section 1](https://www.rfc-editor.org/rfc/rfc8461.html#section-1).
+
+### Recipient status
+
+```php
+use P5ych0\EmailValidator\EmailValidator;
+
+$input = $request->validate(['email' => ['required', 'string']]);
+$result = app(EmailValidator::class)->check($input['email']);
+
+if ($result->isValid()) {
+    $canonical = $result->canonical();
+    $recipientStatus = $result->recipientStatus();
+    // Continue registration, including when the recipient status is unknown.
+}
+```
+
+`recipientStatus()` is separate from the overall validation result.
+
+- `accepted` means the server accepted the recipient or offered to forward mail. The address passes. A catch-all or delayed validation can still hide a nonexistent mailbox.
+- `rejected` requires a permanent 5xx response with enhanced status `5.1.1` to the recipient command. The result has `reason() === 'recipient_rejected'`, `isValid() === false` and no canonical value.
+- `unknown` covers ambiguous responses, including a bare `550`, `550 5.7.1`, temporary errors and failures before the recipient could be checked. `isValid()` returns `true`, `isRetryable()` returns `false`, `reason()` returns `null` and `canonical()` remains available. The Laravel `safe_email` rule passes.
+- `null` means the check was disabled or skipped. Syntax, spoof, TLD, disposable and DNS checks retain their own failure reasons and can block registration before SMTP starts.
+
+For a non-ASCII local part the server must advertise SMTPUTF8 in the active session. After STARTTLS only the new EHLO response counts. If SMTPUTF8 is absent, the result is `unknown` and the address stays local.
+
+Only the original submitted recipient is checked. For `Jane.Doe+promo@googlemail.com` the recipient keeps the dots, case, tag and original domain. Only the comparison key becomes `janedoe@gmail.com`. Internationalized domains use their ASCII IDNA representation for transport.
+
+The client uses an empty return path, issues at most one `RCPT TO` per check, then quits without sending message data. A refusal at the sender step cannot reject the recipient. No credentials or message body are sent. Verify ownership by email before granting privileges. Apply rate limits to registration requests and avoid exposing detailed SMTP responses publicly.
+
+## Local overrides
+
+```php
+return [
+    'check_tld' => true,
+    'check_spoof' => true,
+    'check_disposable' => true,
+    'check_dns' => true,
+    'check_smtp' => false,
+    'check_smtp_recipient' => false,
+    'protected_domains' => ['company.org'],
+    'domain_rules' => ['company.org' => ['strip_plus', 'lowercase']],
+    'blocked_domains' => ['temporary.example.org'],
+    'allowed_domains' => ['support.temporary.example.org'],
+];
+```
+
+Available provider rules are `strip_plus`, `lowercase`, `ignore_dots`, `ignore_dashes` and `ignore_underscores`. Use only rules confirmed for that exact domain. Recheck existing canonical values before changing a policy.
+
+Local allow and block entries apply to subdomains. The most specific local entry wins and an allow entry wins a tie. These lists only affect disposable-domain filtering. For private TLDs you can disable `check_tld`. To keep all checks offline, disable `check_dns`.
+
+## Data updates and tests
+
+[arubacao/tld-checker](https://packagist.org/packages/arubacao/tld-checker) supplies TLD data. [elliotjreed/disposable-emails-filter](https://packagist.org/packages/elliotjreed/disposable-emails-filter) supplies disposable domains. Both lists are local. Update them through Composer in the application, review the lockfile and restart long-running workers after deployment.
+
+```bash
+composer update arubacao/tld-checker elliotjreed/disposable-emails-filter
+```
+
+Run the package tests from this directory. Tests use injected DNS responses and local socket pairs without contacting external mail servers.
+
+```bash
+composer install
+composer validate --strict
+composer test
+```
+
+Compatibility note for PHP 8.6.1 with Illuminate 12.78.0. The package tests pass with two deprecation notices from Illuminate Container and Support (`spl_object_hash()` and `mb_split()`). The Laravel 13 test run is clean.
+
+## References
+
+- [STARTTLS](https://www.rfc-editor.org/rfc/rfc3207.html), [SMTPUTF8](https://www.rfc-editor.org/rfc/rfc6531.html) and [enhanced mailbox status codes](https://www.rfc-editor.org/rfc/rfc3463.html#section-3.2)
+- [Gmail dots](https://support.google.com/mail/answer/7436150), [Googlemail](https://support.google.com/mail/answer/10313) and [plus tags](https://support.google.com/a/users/answer/9282734)
+- [Proton usernames](https://proton.me/support/change-username) and [Proton aliases](https://proton.me/support/addresses-and-aliases)
+- [IANA TLDs](https://data.iana.org/TLD/tlds-alpha-by-domain.txt), [SMTP](https://www.rfc-editor.org/rfc/rfc5321.html), [Null MX](https://www.rfc-editor.org/rfc/rfc7505.html) and [MD5 considerations](https://www.rfc-editor.org/rfc/rfc6151.html)

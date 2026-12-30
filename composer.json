@@ -1,0 +1,84 @@
+{
+    "name": "p5ych0/email-validator",
+    "description": "Laravel email validator for PHP with disposable email detection, Unicode spoof checks, DNS/MX validation, optional SMTP checks and Gmail and Proton Mail alias normalization.",
+    "keywords": [
+        "laravel",
+        "php",
+        "email",
+        "validator",
+        "validation",
+        "email-validator",
+        "email-validation",
+        "disposable-email",
+        "temporary-email",
+        "throwaway",
+        "email-normalization",
+        "canonicalization",
+        "gmail",
+        "protonmail",
+        "plus-addressing",
+        "spoof",
+        "idna",
+        "tld",
+        "dns",
+        "mx",
+        "smtp"
+    ],
+    "type": "library",
+    "license": "MIT",
+    "homepage": "https://github.com/p5ych0/email-validator",
+    "support": {
+        "issues": "https://github.com/p5ych0/email-validator/issues",
+        "source": "https://github.com/p5ych0/email-validator"
+    },
+    "authors": [
+        {
+            "name": "Kostiantyn Karnasevych",
+            "homepage": "https://github.com/p5ych0"
+        }
+    ],
+    "require": {
+        "php": "^8.4",
+        "ext-filter": "*",
+        "ext-hash": "*",
+        "ext-intl": "*",
+        "ext-mbstring": "*",
+        "arubacao/tld-checker": "^2.0.28",
+        "elliotjreed/disposable-emails-filter": "^7.0.75",
+        "illuminate/support": "^12.0 || ^13.0",
+        "illuminate/validation": "^12.0 || ^13.0"
+    },
+    "require-dev": {
+        "illuminate/config": "^12.0 || ^13.0",
+        "phpunit/phpunit": "^13.0"
+    },
+    "suggest": {
+        "ext-openssl": "Enables verified STARTTLS for optional SMTP recipient checks."
+    },
+    "autoload": {
+        "psr-4": {
+            "P5ych0\\EmailValidator\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "P5ych0\\EmailValidator\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "P5ych0\\EmailValidator\\EmailValidationServiceProvider"
+            ],
+            "aliases": {
+                "EmailValidator": "P5ych0\\EmailValidator\\Facades\\Validator"
+            }
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}
