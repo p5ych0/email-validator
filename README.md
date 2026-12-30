@@ -4,11 +4,28 @@
 [![Laravel 12 and 13](https://img.shields.io/badge/Laravel-12%20%7C%2013-d54432)](https://laravel.com/)
 [![License MIT](https://img.shields.io/badge/license-MIT-28755e)](LICENSE)
 
-`p5ych0/email-validator` checks email addresses during registration in Laravel or standalone PHP. Detect disposable and temporary email domains, flag Unicode lookalikes, check DNS and MX records, and optionally ask a mail server about a recipient over SMTP.
+[`p5ych0/email-validator`](https://packagist.org/packages/p5ych0/email-validator) validates signup addresses in Laravel and standalone PHP. **Keep the original address for delivery** and use a separate, provider-specific key to spot repeat signups.
 
-Use email normalization to spot duplicate registrations. Gmail dots and plus addressing are handled by provider-specific rules. Proton Mail has its own rules. The original address stays available for delivery. Choose [strings or Email objects](#strings-and-email-objects-in-a-formrequest), [save derived fields with Eloquent](#eloquent-casts) or inspect an optional [catch-all signal](#catch-all-status).
+```bash
+composer require "p5ych0/email-validator:^0.2.0"
+```
+
+## Four addresses, three comparison keys
+
+```text
+jane.doe@gmail.com       => janedoe@gmail.com
+janedoe+trial@gmail.com  => janedoe@gmail.com
+jane.doe@example.org     => jane.doe@example.org
+janedoe@example.org      => janedoe@example.org
+```
+
+Gmail ignores dots and `+tags`. On a company domain, a dot can distinguish two mailboxes. The validator preserves both spellings on `example.org` by default. [Run this example locally](#run-the-four-address-example) or explore [Gmail, Proton Mail and custom domain rules](#canonical-addresses).
+
+A matching key flags a possible repeat signup. Verify mailbox ownership before granting a trial, linking accounts or changing access.
 
 ## Quick start
+
+In Laravel, check syntax, top-level domains, Unicode lookalikes and disposable email domains locally.
 
 ```php
 $request->validate([
@@ -16,7 +33,36 @@ $request->validate([
 ]);
 ```
 
-This rule runs locally. Use `safe_email` for the configured defaults, which also check DNS. SMTP is off by default. [Choose checks per field or PHP call](#choose-checks-per-validation).
+Use plain `safe_email` to include DNS and MX checks with the default configuration. SMTP is off by default. [Choose checks per field](#choose-checks-per-validation), [get an Email object in a FormRequest](#strings-and-email-objects-in-a-formrequest), [store both addresses with Eloquent](#eloquent-casts) or inspect the optional [catch-all signal](#catch-all-status).
+
+### Run the four-address example
+
+After installing the package, save this as `demo.php` next to `vendor/` and run `php demo.php`. No Laravel application or network connection is needed to run it.
+
+```php
+<?php
+
+use P5ych0\EmailValidator\EmailValidator;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$validator = new EmailValidator();
+$addresses = [
+    'jane.doe@gmail.com',
+    'janedoe+trial@gmail.com',
+    'jane.doe@example.org',
+    'janedoe@example.org',
+];
+
+foreach ($addresses as $address) {
+    $email = $validator->parse($address);
+    printf("%-24s => %s\n", $email->original(), $email->canonical());
+}
+```
+
+`parse()` checks syntax and lookalikes locally and returns an `Email` object. It skips disposable-domain, TLD, DNS and SMTP checks. Use [`check()`](#choose-checks-per-validation) to apply your registration policy.
+
+### Check an address in PHP
 
 To get the canonical address or a failure reason, call the validator directly.
 
@@ -31,14 +77,12 @@ $result->canonical();  // janedoe@gmail.com
 $result->reason();     // null
 ```
 
-Keep the submitted address for delivery. Use the canonical form for comparison. Confirm ownership with a verification email before granting a bonus, linking accounts or changing access.
-
 ## Installation
 
 Requires PHP 8.4 or later in the 8.x series and the `intl`, `mbstring`, `filter` and `hash` extensions. Supports Laravel 12 and 13. Enable `openssl` for SMTP with STARTTLS.
 
 ```bash
-composer require p5ych0/email-validator:^0.2.0
+composer require "p5ych0/email-validator:^0.2.0"
 ```
 
 Upgrading from 0.1.x requires updating the Composer constraint. Existing requests keep string values and catch-all detection stays off. You can keep your published configuration and add only the settings you need.
