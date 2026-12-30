@@ -6,7 +6,7 @@ namespace P5ych0\EmailValidator\Smtp;
 
 use Closure;
 
-/** @internal Only a validated registration address can reach the optional envelope step. */
+/** @internal An optional control recipient is permitted only after the submitted address is accepted. */
 final readonly class SmtpProbe
 {
     /** @var Closure(string, float): (resource|false) */
@@ -68,7 +68,10 @@ final readonly class SmtpProbe
         #[\SensitiveParameter] string $address,
         float $deadline,
         bool $allowPlaintext = false,
+        ?CatchAllCheck $catchAll = null,
+        ?CatchAllStatus &$catchAllStatus = null,
     ): ?RecipientStatus {
+        $catchAllStatus = null;
         if (!filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)
             || !filter_var($address, FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE)
             || preg_match('/[\p{C}\p{Z}<>"\\\\]/u', $address) !== 0) {
@@ -108,10 +111,16 @@ final readonly class SmtpProbe
                 return RecipientStatus::Unknown;
             }
 
-            // One submitted recipient per validation. QUIT discards the unfinished envelope.
-            $reply = self::command($stream, "RCPT TO:<$address>", $deadline);
+            // Keep the submitted recipient's verdict independent of any optional control reply.
+            $status = self::command($stream, "RCPT TO:<$address>", $deadline)?->recipientStatus() ?? RecipientStatus::Unknown;
+            if ($status === RecipientStatus::Accepted && $catchAll !== null) {
+                $catchAllStatus = $catchAll->check(
+                    explode('@', $address)[1],
+                    static fn (string $control) => self::command($stream, "RCPT TO:<$control>", $deadline)?->recipientStatus(),
+                );
+            }
 
-            return $reply?->recipientStatus() ?? RecipientStatus::Unknown;
+            return $status;
         } finally {
             if ($canQuit) {
                 self::quit($stream);

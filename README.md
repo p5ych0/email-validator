@@ -6,7 +6,7 @@
 
 `p5ych0/email-validator` checks email addresses during registration in Laravel or standalone PHP. Detect disposable and temporary email domains, flag Unicode lookalikes, check DNS and MX records, and optionally ask a mail server about a recipient over SMTP.
 
-Use email normalization to spot duplicate registrations. Gmail dots and plus addressing are handled by provider-specific rules. Proton Mail has its own rules. The original address stays available for delivery.
+Use email normalization to spot duplicate registrations. Gmail dots and plus addressing are handled by provider-specific rules. Proton Mail has its own rules. The original address stays available for delivery. Choose [strings or Email objects](#strings-and-email-objects-in-a-formrequest), [save derived fields with Eloquent](#eloquent-casts) or inspect an optional [catch-all signal](#catch-all-status).
 
 ## Quick start
 
@@ -38,8 +38,10 @@ Keep the submitted address for delivery. Use the canonical form for comparison. 
 Requires PHP 8.4 or later in the 8.x series and the `intl`, `mbstring`, `filter` and `hash` extensions. Supports Laravel 12 and 13. Enable `openssl` for SMTP with STARTTLS.
 
 ```bash
-composer require p5ych0/email-validator:^0.1.2
+composer require p5ych0/email-validator:^0.2.0
 ```
+
+Upgrading from 0.1.x requires updating the Composer constraint. Existing requests keep string values and catch-all detection stays off. You can keep your published configuration and add only the settings you need.
 
 To install the tagged release directly from GitHub, register the repository before running the command above.
 
@@ -99,6 +101,109 @@ $canonical = $result->canonical();
 ```
 
 `isValid($email)` returns a boolean. On a successful result `reason()` returns `null`. On failure `canonical()` returns `null`.
+
+## Strings and Email objects in a FormRequest
+
+Strings are the default. Add `HasEmailValues` to a Laravel `FormRequest` to choose the return type per field and access the result of the same validation.
+
+```php
+use Illuminate\Foundation\Http\FormRequest;
+use P5ych0\EmailValidator\HasEmailValues;
+
+final class RegisterRequest extends FormRequest
+{
+    use HasEmailValues;
+
+    public function rules(): array
+    {
+        return [
+            'email' => ['required', 'string', 'safe_email:object'],
+            'backup' => ['nullable', 'string', 'safe_email:string'],
+            'contacts.*.email' => ['required', 'safe_email:object,tld,spoof,disposable'],
+        ];
+    }
+}
+```
+
+In a controller receiving this request, all three accessors return the same immutable `P5ych0\EmailValidator\Email` for the main address.
+
+```php
+$email = $request->validated('email');
+$email === $request->email;            // true
+$email === $request->safe()['email'];  // true
+
+$email->original();   // Jane.Doe+promo@googlemail.com
+$email->canonical();  // janedoe@gmail.com
+(string) $email;      // Jane.Doe+promo@googlemail.com
+
+$result = $request->emailResult('email');
+$result->recipientStatus();
+$result->catchAllStatus();
+```
+
+- `safe_email:object` and `safe_email:string` keep the configured checks. Adding check names replaces the check list for that field. Use only one type modifier.
+- Plain `safe_email` uses `'return_type' => 'string'`. Change it to `'object'` in the package configuration to switch the default for requests using this trait. An explicit field type wins.
+- A nested value is available through `$request->validated('contacts.0.email')`. Read its status with `$request->emailResult('contacts.0.email')`. Missing, excluded and skipped nullable fields have no result.
+- `emailResult()` also works for string fields. It reuses the original check without a second DNS or SMTP request.
+- The trait projects values after successful validation. Laravel rules see the submitted strings. `input()`, `all()`, ordinary `$request->validate()` and `Validator::make()` keep their native data types. String and JSON conversion of an `Email` return only the submitted address.
+
+### Standalone PHP and local parsing
+
+```php
+use P5ych0\EmailValidator\EmailValidator;
+
+$validator = new EmailValidator(['check_dns' => false]);
+$result = $validator->check('Jane.Doe+promo@googlemail.com');
+$email = $result->email(); // Email on success, null on failure
+
+$local = $validator->parse('Jane.Doe+promo@googlemail.com');
+```
+
+Use `parse()` for local syntax, spoof checks and canonicalization. Invalid input raises `EmailValidationException`. Parsing skips TLD, disposable, DNS and SMTP checks. Use `check()` to apply a registration policy. An `Email` alone provides no evidence of mailbox ownership.
+
+### Configure the fingerprint key
+
+The default `fingerprint_key` is `null`. To enable `$email->fingerprint()` and full Eloquent writes, add this entry to the application's published `config/email-validator.php`.
+
+```php
+'fingerprint_key' => env('EMAIL_VALIDATOR_FINGERPRINT_KEY'),
+```
+
+Generate a dedicated secret once, for example with `php -r 'echo bin2hex(random_bytes(32)), PHP_EOL;'`. Save the output as `EMAIL_VALIDATOR_FINGERPRINT_KEY` in your secret store and keep it consistent across processes. The package uses its literal bytes. Standalone callers can pass `fingerprint_key` to the constructor. A configured key must contain at least 32 bytes. Each value object holds only the resulting digest and the addresses.
+
+Without a key, validation and original-only storage work as usual. Calling `$email->fingerprint()` without a digest raises `LogicException`. This also applies when a relaxed check accepted an address whose canonical form fails strict local checks. The validator's [fingerprint method](#fingerprints) accepts an explicit key or uses the configured one.
+
+## Eloquent casts
+
+Choose a cast in the model's `casts()` method. Both accept a string, an `Email` or `null`. The default mode stores the original address in the model attribute's own text column.
+
+```php
+use P5ych0\EmailValidator\Casts\EmailCast;
+use P5ych0\EmailValidator\Casts\EmailInboundCast;
+
+protected function casts(): array
+{
+    return [
+        'email' => EmailCast::class . ':full',
+        'contact' => EmailInboundCast::class,
+    ];
+}
+
+protected $hidden = ['email_canonical', 'email_fingerprint'];
+```
+
+`EmailCast` returns an `Email` when reading a non-null value. Its array and JSON representation is the original address. `EmailInboundCast` leaves reads as strings, which is useful for existing Laravel integrations expecting a string. Either cast accepts the same storage modes.
+
+- No suffix or `:original` writes one column.
+- `:full` writes the original, canonical and fingerprint columns together. For `email`, these are `email`, `email_canonical` and `email_fingerprint`.
+- `:full,normalized_email,email_hash` chooses the two derived column names. Setting the attribute to `null` clears all columns in the selected mode.
+
+```php
+$user->email = $request->validated('email');
+$user->save();
+```
+
+Create the columns in your own migration before enabling full mode. Use text columns for the original and canonical forms and allow enough space for the [configured fingerprint length](#supported-formats-and-lengths). Keep derived columns out of mass assignment and hide them from public responses. The casts reparse the original locally using the application's policy and key. They never make network requests. Loading a model does not rewrite stored values. Bulk query updates bypass model casts.
 
 ## Localized validation messages
 
@@ -289,13 +394,15 @@ Only `dns_temporary` and `smtp_unavailable` set `isRetryable()` to `true`.
 
 ## Optional SMTP check
 
-Both SMTP settings default to `false`. Set them in `config/email-validator.php` or the constructor configuration. Only literal booleans enable these checks. Request parameters have no effect on the configuration.
+All three SMTP flags default to `false`. Set them in `config/email-validator.php` or the constructor configuration. Only literal booleans enable these checks. Request parameters have no effect on the configuration.
 
 ```php
 return [
     'check_dns' => true,
     'check_smtp' => true,
     'check_smtp_recipient' => true,
+    'check_smtp_catch_all' => false,
+    'catch_all_cache_ttl' => 3600,
     'smtp_tls_mode' => 'required',
     'smtp_ehlo_domain' => 'mail.example.org',
     'smtp_timeout_ms' => 3000,
@@ -306,7 +413,7 @@ Replace `mail.example.org` with your own fully qualified client hostname. Choose
 
 - With `check_dns` or `check_smtp` disabled, no SMTP connections are made.
 - With `check_smtp` enabled and `check_smtp_recipient` disabled, the client checks only the greeting and EHLO reply. The server sees the client IP and EHLO name. No mailbox is transmitted.
-- With both SMTP settings enabled, the recipient check uses the same connection. A failed SMTP handshake, timeout, policy refusal, unavailable public route or TLS failure yields `unknown`. The registration rule still passes if all prior checks passed.
+- With SMTP and recipient checks enabled, the recipient check uses the same connection. A failed SMTP handshake, timeout, policy refusal, unavailable public route or TLS failure yields `unknown`. The registration rule still passes if all prior checks passed.
 
 The resolver considers up to three distinct MX hosts in preference order. It falls back to A and AAAA on the submitted domain only when there is no MX record. The client uses the resolved addresses directly, skips private and special-use addresses and attempts up to three distinct public IPs on TCP port 25. Connection attempts share one time budget. System DNS queries have separate timeouts.
 
@@ -345,9 +452,30 @@ if ($result->isValid()) {
 
 For a non-ASCII local part the server must advertise SMTPUTF8 in the active session. After STARTTLS only the new EHLO response counts. If SMTPUTF8 is absent, the result is `unknown` and the address stays local.
 
-Only the original submitted recipient is checked. For `Jane.Doe+promo@googlemail.com` the recipient keeps the dots, case, tag and original domain. Only the comparison key becomes `janedoe@gmail.com`. Internationalized domains use their ASCII IDNA representation for transport.
+The recipient verdict always refers to the original submitted address. For `Jane.Doe+promo@googlemail.com` the recipient keeps the dots, case, tag and original domain. Only the comparison key becomes `janedoe@gmail.com`. Internationalized domains use their ASCII IDNA representation for transport.
 
-The client uses an empty return path, issues at most one `RCPT TO` per check, then quits without sending message data. A refusal at the sender step cannot reject the recipient. No credentials or message body are sent. Verify ownership by email before granting privileges. Apply rate limits to registration requests and avoid exposing detailed SMTP responses publicly.
+The client uses an empty return path and sends the original recipient at most once. A separate control recipient requires explicit catch-all configuration. The client quits without sending message data. A refusal at the sender step cannot reject the recipient. No credentials or message body are sent. Verify ownership by email before granting privileges. Apply rate limits to registration requests and avoid exposing detailed SMTP responses publicly.
+
+### Catch-all status
+
+Catch-all detection is disabled by default and **never changes the validation result**. It is a domain-level observation. A mail server may accept any recipient, defer checks or change its policy later.
+
+To enable it, set `'check_smtp_catch_all' => true` alongside the DNS, SMTP and recipient settings above. There is no catch-all rule parameter or per-call check. The selected checks must include recipient validation. A skipped, rejected or inconclusive original recipient never triggers a control recipient.
+
+After the original address is accepted, the client may issue one additional `RCPT TO` with a random local part on the submitted domain. It uses the same SMTP connection, TLS policy and remaining time budget. There is no `DATA` command.
+
+```php
+$status = $result->catchAllStatus();
+// In a FormRequest using HasEmailValues
+$status = $request->emailResult('email')?->catchAllStatus();
+```
+
+- `suspected` means the server also accepted the random recipient.
+- `not_detected` means the server explicitly rejected the random mailbox with an enhanced `5.1.1` status.
+- `unknown` means the check was inconclusive, for example after a timeout or an ambiguous response.
+- `null` means the check was disabled or skipped.
+
+Only `suspected` and `not_detected` are cached. Laravel uses its default cache store. Standalone callers can inject a PSR-16 store with `new EmailValidator($config, cache: $cache)`. Cache keys are hashes of the package namespace and the lowercase original ASCII domain. The default `catch_all_cache_ttl` is 3600 seconds, capped at 86400. Set it to 0 to disable caching. Even on a cache hit, the submitted recipient gets its own check. Cache failures and control replies cannot reject the registration or change `recipientStatus()`.
 
 ## Local overrides
 
@@ -359,6 +487,7 @@ return [
     'check_dns' => true,
     'check_smtp' => false,
     'check_smtp_recipient' => false,
+    'check_smtp_catch_all' => false,
     'protected_domains' => ['company.org'],
     'blocked_domains' => ['temporary.example.org'],
     'allowed_domains' => ['support.temporary.example.org'],
@@ -375,7 +504,7 @@ Local allow and block entries apply to subdomains. The most specific local entry
 composer update arubacao/tld-checker elliotjreed/disposable-emails-filter
 ```
 
-Run the package tests from this directory. Tests use injected DNS responses and local socket pairs without contacting external mail servers.
+Run the package tests from this directory. Tests use injected DNS responses and local socket pairs without contacting external mail servers. Enable `pdo_sqlite` to include the in-memory Eloquent round trip.
 
 ```bash
 composer install

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/p5ych0/email-validator/releases/tag/v0.2.0) (2026-12-30)
+
+- Keep strings as the default. Choose string or immutable Email values for individual FormRequest fields with HasEmailValues and access the original validation result without repeating network checks.
+- Add local parsing and expose the submitted address, canonical address and optional keyed fingerprint on Email values.
+- Add two-way and inbound-only Eloquent casts for original-only storage or atomic assignment of all three columns.
+- Add opt-in SMTP catch-all metadata after acceptance of the original recipient. A control reply never changes validation. Cache conclusive observations by domain with a configurable lifetime.
+- Cover form and JSON input, nested fields, translations, SQLite storage, cache failures and simulated SMTP sessions. See the [upgrade instructions](https://github.com/p5ych0/email-validator/blob/v0.2.0/README.md#installation) for the new Composer constraint.
+
 ## [0.1.2](https://github.com/p5ych0/email-validator/releases/tag/v0.1.2) (2026-12-30)
 
 - Localize the Laravel `safe_email` message at validation time. Include English and Ukrainian while preserving application and field overrides.

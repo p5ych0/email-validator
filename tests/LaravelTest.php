@@ -7,15 +7,23 @@ namespace P5ych0\EmailValidator\Tests;
 use Illuminate\Config\Repository;
 use Illuminate\Container\Container;
 use Illuminate\Filesystem\Filesystem;
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\ValidatedInput;
 use Illuminate\Translation\FileLoader;
 use Illuminate\Translation\Translator;
 use Illuminate\Validation\Factory;
+use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 use P5ych0\EmailValidator\Dns\MailDomainChecker;
+use P5ych0\EmailValidator\Email;
 use P5ych0\EmailValidator\EmailValidationServiceProvider;
 use P5ych0\EmailValidator\EmailValidator;
 use P5ych0\EmailValidator\Facades\Validator;
+use P5ych0\EmailValidator\HasEmailValues;
+use P5ych0\EmailValidator\Smtp\SmtpProbe;
 use P5ych0\EmailValidator\ValidationResult;
 use PHPUnit\Framework\TestCase;
+use Psr\SimpleCache\CacheInterface;
 use ReflectionClass;
 
 final class LaravelTest extends TestCase
@@ -161,6 +169,10 @@ final class LaravelTest extends TestCase
     public function testServiceRegistrationAndPublishedConfiguration(): void
     {
         [$app] = $this->bootProvider();
+        self::assertSame('string', $app['config']->get('email-validator.return_type'));
+        self::assertNull($app['config']->get('email-validator.fingerprint_key'));
+        self::assertFalse($app['config']->get('email-validator.check_smtp_catch_all'));
+        self::assertSame(3600, $app['config']->get('email-validator.catch_all_cache_ttl'));
         self::assertTrue($app['config']->get('email-validator.check_dns'));
         self::assertSame('hex', $app['config']->get('email-validator.fingerprint_format'));
         self::assertSame(32, $app['config']->get('email-validator.fingerprint_length'));
@@ -175,6 +187,185 @@ final class LaravelTest extends TestCase
         $config = require array_keys($published)[0];
         self::assertSame([], $config['domain_rules']);
         self::assertSame($config, $app['config']->get('email-validator'));
+    }
+
+    private function form(Container $app, Factory $factory, array $data, array $rules): FormRequest
+    {
+        $request = new class extends FormRequest {
+            use HasEmailValues;
+
+            public ?Email $atValidation = null;
+
+            protected function passedValidation(): void
+            {
+                $email = $this->validated('email');
+                if ($email instanceof Email && $email === $this->emailResult('email')?->email()) {
+                    $this->atValidation = $email;
+                }
+            }
+
+            protected function getRedirectUrl(): string
+            {
+                return '/';
+            }
+        };
+        $request->initialize([], $data, [], [], [], ['REQUEST_METHOD' => 'POST']);
+        $request->setContainer($app)->setValidator($factory->make($data, $rules));
+
+        return $request;
+    }
+
+    public function testOptInFormRequestProjectsOnlySuccessfulValidatedFields(): void
+    {
+        [$app, $factory] = $this->bootProvider();
+        $original = 'Jane.Doe+news@GoogleMail.com';
+        $data = [
+            'email' => $original, 'contact' => $original, 'optional' => null, 'secret' => $original,
+            'skip' => $original, 'users' => [['mail' => $original], ['mail' => 'two@example.org']],
+        ];
+        $rules = [
+            'email' => 'required|string|safe_email:object|ends_with:GoogleMail.com',
+            'contact' => 'safe_email',
+            'optional' => 'nullable|safe_email:object',
+            'skip' => 'safe_email:object,syntax|exclude',
+            'users.*.mail' => 'safe_email:tld,spoof,object',
+        ];
+        $form = $this->form($app, $factory, $data, $rules);
+        self::assertSame($original, $form->email);
+        $form->validateResolved();
+        $email = $form->email;
+        self::assertInstanceOf(Email::class, $email);
+        self::assertSame($email, $form->atValidation);
+        self::assertSame('janedoe@gmail.com', $email->canonical());
+        self::assertSame($email, $form->validated('email'));
+        self::assertSame($email, $form->emailResult('email')->email());
+        self::assertInstanceOf(ValidatedInput::class, $form->safe());
+        self::assertSame($email, $form->safe()['email']);
+        self::assertSame(['email' => $email], $form->safe(['email']));
+        self::assertSame($original, $form->contact);
+        self::assertSame($original, $form->validated('contact'));
+        self::assertSame($original, $form->emailResult('contact')->email()->original());
+        self::assertNull($form->validated('optional'));
+        self::assertSame('fallback', $form->validated('secret', 'fallback'));
+        self::assertArrayNotHasKey('skip', $form->validated());
+        foreach (['secret', 'skip', 'optional'] as $skipped) {
+            self::assertNull($form->emailResult($skipped));
+        }
+        self::assertSame($original, $form->validated('users.0.mail')->original());
+        self::assertSame('two@example.org', $form->safe()['users'][1]['mail']->original());
+        self::assertSame($form->emailResult('users.1.mail')->email(), $form->validated('users.1.mail'));
+        self::assertSame($data, $form->all());
+        self::assertSame($original, $form->input('email'));
+        self::assertSame($original, $factory->make($data, $rules)->validated()['email']);
+    }
+
+    public function testExplicitStringOverridesObjectDefaultAndRequestsStayIsolated(): void
+    {
+        [$app, $factory] = $this->bootProvider(['return_type' => 'object', 'check_dns' => false]);
+        $data = ['email' => 'hello@example.org'];
+        $first = $this->form($app, $factory, $data, ['email' => 'safe_email']);
+        $second = $this->form($app, $factory, $data, ['email' => 'safe_email:string']);
+        $first->validateResolved();
+        $second->validateResolved();
+        self::assertInstanceOf(Email::class, $first->email);
+        self::assertSame($data, $second->validated());
+        self::assertSame($data['email'], $second->email);
+        self::assertNotSame($first->emailResult('email'), $second->emailResult('email'));
+    }
+
+    public function testNumericKeysAndEscapedDotsWorkAcrossContainerClones(): void
+    {
+        [$app, $factory] = $this->bootProvider();
+        $data = ['one@example.org', 'two@example.org'];
+        $rules = ['*' => 'safe_email:syntax,object'];
+        self::assertSame($data, $factory->make($data, $rules)->validated());
+        $list = $this->form(clone $app, $factory, $data, $rules);
+        $list->validateResolved();
+        self::assertSame($data[0], $list->emailResult(0)->email()->original());
+        self::assertSame($data[1], $list->validated(1)->original());
+
+        $form = $this->form($app, $factory, [
+            'user.email' => $data[0],
+            'user' => ['email' => $data[1]],
+        ], [
+            'user\.email' => 'safe_email:object,syntax',
+            'user.email' => 'safe_email:string,syntax',
+        ]);
+        $form->validateResolved();
+        self::assertSame($data[0], $form->validated()['user.email']->original());
+        self::assertSame($data[0], $form->{'user.email'}->original());
+        self::assertSame($data[1], $form->validated('user.email'));
+    }
+
+    public function testRevalidationReplacesPreviouslyAcceptedValues(): void
+    {
+        [$app, $factory] = $this->bootProvider();
+        $form = $this->form($app, $factory, ['email' => 'x@example.org'], ['email' => 'safe_email:object']);
+        $form->validateResolved();
+        self::assertInstanceOf(Email::class, $form->email);
+        $form->setValidator($factory->make(['email' => null], ['email' => 'nullable|safe_email:object']));
+        $form->validateResolved();
+        self::assertNull($form->emailResult('email'));
+        self::assertNull($form->validated('email'));
+        self::assertSame('x@example.org', $form->email);
+    }
+
+    public function testAFormatAlonePreservesDefaultChecksAndFailureExposesNoObject(): void
+    {
+        [$app, $factory] = $this->bootProvider(['blocked_domains' => ['blocked.org']]);
+        $data = ['email' => 'valid@example.org', 'other' => 'me@blocked.org'];
+        $form = $this->form($app, $factory, $data, ['email' => 'safe_email:object', 'other' => 'safe_email:object']);
+        try {
+            $form->validateResolved();
+            self::fail('The default disposable-domain check was skipped.');
+        } catch (ValidationException $e) {
+            self::assertSame(['other'], array_keys($e->errors()));
+        }
+        self::assertSame($data['email'], $form->email);
+        self::assertNull($form->emailResult('email'));
+    }
+
+    public function testInvalidModifiersCannotChangeTheCheckSetOrEnableCatchAll(): void
+    {
+        [$app, $factory] = $this->bootProvider();
+        foreach (['object,string', 'string,string', 'catch_all', 'object,smtp_catch_all'] as $parameters) {
+            try {
+                $factory->make(['email' => 'a@example.org'], ['email' => "safe_email:$parameters"])->passes();
+                self::fail('Unexpected modifier accepted.');
+            } catch (InvalidArgumentException $exception) {
+                self::assertNotEmpty($exception->getMessage());
+            }
+        }
+    }
+
+    public function testFormReturnsCachedCatchAllMetadataWithoutRepeatingNetworkChecks(): void
+    {
+        [$app, $factory] = $this->bootProvider([
+            'check_smtp' => true, 'check_smtp_recipient' => true, 'check_smtp_catch_all' => true,
+            'smtp_ehlo_domain' => 'sender.example.org',
+        ]);
+        $cache = $this->createMock(CacheInterface::class);
+        $cache->expects(self::once())->method('get')->willReturn('suspected');
+        $app->instance('cache.store', $cache);
+        $queries = 0;
+        $app->instance(MailDomainChecker::class, new MailDomainChecker(static function ($name, $type) use (&$queries) {
+            ++$queries;
+
+            return $type === DNS_MX ? [] : [['ip' => '1.1.1.1']];
+        }));
+        [$client, $server] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+        fwrite($server, "220 ready\r\n250 STARTTLS\r\n220 go\r\n250 hello\r\n250 sender\r\n250 OK\r\n");
+        stream_socket_shutdown($server, STREAM_SHUT_WR);
+        $app->instance(SmtpProbe::class, new SmtpProbe(static fn () => $client, static fn () => true));
+        $form = $this->form($app, $factory, ['email' => 'x@example.org'], ['email' => 'safe_email:object']);
+        $form->validateResolved();
+        self::assertSame('accepted', $form->emailResult('email')->recipientStatus());
+        self::assertSame('suspected', $form->emailResult('email')->catchAllStatus());
+        self::assertSame($form->email, $form->safe()['email']);
+        self::assertSame($form->email, $form->validated('email'));
+        self::assertSame(2, $queries);
+        self::assertSame(1, substr_count(stream_get_contents($server), 'RCPT TO:'));
+        fclose($server);
     }
 
     public function testLaravelRuleAndFacade(): void

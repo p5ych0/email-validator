@@ -3,6 +3,13 @@
 declare(strict_types=1);
 
 return [
+    // Default for safe_email fields in FormRequests using HasEmailValues. Choose 'string' or 'object'.
+    'return_type' => 'string',
+
+    // Set to env('EMAIL_VALIDATOR_FINGERPRINT_KEY') in your app for Email::fingerprint() and full casts.
+    // Use a dedicated secret with at least 32 random bytes.
+    'fingerprint_key' => null,
+
     // Number of output characters. Both formats encode 16 to 32 whole HMAC bytes.
     // hex: even lengths 32 to 64. base64url: 22 to 43, excluding lengths 1 modulo 4.
     'fingerprint_format' => 'hex',
@@ -22,6 +29,10 @@ return [
     'check_smtp' => false,
     // Requires DNS and SMTP. The original recipient is sent only when explicitly enabled.
     'check_smtp_recipient' => false,
+    // Only after recipient acceptance. The optional control recipient never affects validation.
+    'check_smtp_catch_all' => false,
+    // Cache conclusive results by domain for up to one day. Zero disables caching.
+    'catch_all_cache_ttl' => 3600,
     // 'opportunistic' permits an unencrypted recipient only when STARTTLS is absent.
     'smtp_tls_mode' => 'required',
     'smtp_ehlo_domain' => null,
