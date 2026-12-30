@@ -9,6 +9,8 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Validator;
 use P5ych0\EmailValidator\Dns\MailDomainChecker;
 use P5ych0\EmailValidator\Smtp\SmtpProbe;
+use Psr\SimpleCache\CacheInterface;
+use Throwable;
 use WeakMap;
 
 final class EmailValidationServiceProvider extends ServiceProvider
@@ -20,15 +22,26 @@ final class EmailValidationServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->mergeConfigFrom(self::CONFIG, 'email-validator');
+        $this->app->instance(ValidatedEmails::class, new ValidatedEmails());
 
         $this->app->singleton(EmailValidator::class, static function ($app) {
             $config = $app['config']->get('email-validator', []);
             $smtpEnabled = ($config['check_dns'] ?? true) === true && ($config['check_smtp'] ?? false) === true;
+            $cache = null;
+            if ($smtpEnabled && ($config['check_smtp_recipient'] ?? false) === true
+                && ($config['check_smtp_catch_all'] ?? false) === true && ($config['catch_all_cache_ttl'] ?? 3600) > 0) {
+                try {
+                    $cache = $app->make('cache.store');
+                } catch (Throwable) {
+                    // A missing or unavailable cache must not prevent validation.
+                }
+            }
 
             return new EmailValidator(
                 $config,
                 $app->make(MailDomainChecker::class),
                 $smtpEnabled ? $app->make(SmtpProbe::class) : null,
+                $cache instanceof CacheInterface ? $cache : null,
             );
         });
     }
@@ -54,9 +67,13 @@ final class EmailValidationServiceProvider extends ServiceProvider
             array $parameters,
             Validator $validator,
         ) use ($defaults): bool {
-            $valid = is_string($value) && $this->app->make(EmailValidator::class)->isValid(
+            $valid = is_string($value) && $this->app->make(ValidatedEmails::class)->validate(
+                $validator,
+                $attribute,
                 $value,
-                $parameters === [] ? null : $parameters,
+                $parameters,
+                $this->app->make(EmailValidator::class),
+                $this->app['config']->get('email-validator.return_type', 'string'),
             );
 
             if ($valid) {

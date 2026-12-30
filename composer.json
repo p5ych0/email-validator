@@ -1,6 +1,6 @@
 {
     "name": "p5ych0/email-validator",
-    "description": "Laravel email validator for PHP with disposable email detection, Unicode spoof checks, DNS/MX validation, optional SMTP checks and Gmail and Proton Mail alias normalization.",
+    "description": "Laravel email validation with disposable email detection, spoof protection, DNS/MX, optional SMTP and catch-all checks, alias normalization and Eloquent casts.",
     "keywords": [
         "laravel",
         "php",
@@ -22,7 +22,10 @@
         "tld",
         "dns",
         "mx",
-        "smtp"
+        "smtp",
+        "catch-all",
+        "eloquent",
+        "value-object"
     ],
     "type": "library",
     "license": "MIT",
@@ -46,14 +49,16 @@
         "arubacao/tld-checker": "^2.0.28",
         "elliotjreed/disposable-emails-filter": "^7.0.75",
         "illuminate/support": "^12.0 || ^13.0",
-        "illuminate/validation": "^12.0 || ^13.0"
+        "illuminate/validation": "^12.0 || ^13.0",
+        "psr/simple-cache": "^3.0"
     },
     "require-dev": {
-        "illuminate/config": "^12.0 || ^13.0",
+        "laravel/framework": "^12.0 || ^13.0",
         "phpunit/phpunit": "^13.0"
     },
     "suggest": {
-        "ext-openssl": "Enables verified STARTTLS for optional SMTP recipient checks."
+        "ext-openssl": "Enables verified STARTTLS for optional SMTP recipient checks.",
+        "illuminate/database": "Enables optional Eloquent casts for email addresses."
     },
     "autoload": {
         "psr-4": {

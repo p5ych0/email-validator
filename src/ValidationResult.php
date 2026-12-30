@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace P5ych0\EmailValidator;
 
+use P5ych0\EmailValidator\Smtp\CatchAllStatus;
 use P5ych0\EmailValidator\Smtp\RecipientStatus;
 
 final readonly class ValidationResult
@@ -24,6 +25,8 @@ final readonly class ValidationResult
         private ?string $canonical,
         private ?string $reason,
         private ?RecipientStatus $recipient = null,
+        private ?CatchAllStatus $catchAll = null,
+        private ?Email $email = null,
     ) {
     }
 
@@ -37,11 +40,35 @@ final readonly class ValidationResult
         return new self(null, $reason);
     }
 
-    public static function forRecipient(string $canonical, RecipientStatus $status): self
-    {
+    public static function forRecipient(
+        string $canonical,
+        RecipientStatus $status,
+        ?CatchAllStatus $catchAll = null,
+    ): self {
         return $status === RecipientStatus::Rejected
             ? new self(null, self::RECIPIENT_REJECTED, $status)
-            : new self($canonical, null, $status);
+            : new self($canonical, null, $status, $catchAll);
+    }
+
+    /** @internal Attach the submitted mailbox to a successful validation. */
+    public function withEmail(Email $email): self
+    {
+        if ($email->canonical() !== $this->canonical) {
+            throw new \LogicException('The email must match the accepted address.');
+        }
+
+        return new self($this->canonical, null, $this->recipient, $this->catchAll, $email);
+    }
+
+    public function email(): ?Email
+    {
+        return $this->email;
+    }
+
+    /** Informational only. Null when the control check was disabled or skipped. */
+    public function catchAllStatus(): ?string
+    {
+        return $this->catchAll?->value;
     }
 
     /** Null when disabled or skipped. An inconclusive result does not block registration. */

@@ -23,6 +23,7 @@ final readonly class SmtpCheck
         ?string $ehloDomain,
         private int $timeoutMs,
         private bool $allowPlaintext = false,
+        private ?CatchAllCheck $catchAll = null,
     ) {
         if ($timeoutMs < 100 || $timeoutMs > 10000) {
             throw new InvalidArgumentException('smtp_timeout_ms must be between 100 and 10000.');
@@ -61,10 +62,12 @@ final readonly class SmtpCheck
                     $recipient,
                     $deadline,
                     $this->allowPlaintext,
+                    $this->catchAll,
+                    $catchAllStatus,
                 );
-                // Only try another route before a session starts. Never repeat a recipient command.
+                // Only try another route before a session starts. Never repeat the submitted recipient.
                 if ($status !== null) {
-                    return ValidationResult::forRecipient($canonical, $status);
+                    return ValidationResult::forRecipient($canonical, $status, $catchAllStatus);
                 }
             } elseif ($this->probe->accepts($ip, $this->identity, $deadline)) {
                 return ValidationResult::accepted($canonical);
