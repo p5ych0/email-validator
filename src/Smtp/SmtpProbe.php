@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace P5ych0\EmailValidator\Smtp;
 
 use Closure;
+use P5ych0\EmailValidator\MailboxSyntax;
 
 /** @internal An optional control recipient is permitted only after the submitted address is accepted. */
 final readonly class SmtpProbe
@@ -72,9 +73,7 @@ final readonly class SmtpProbe
         ?CatchAllStatus &$catchAllStatus = null,
     ): ?RecipientStatus {
         $catchAllStatus = null;
-        if (!filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)
-            || !filter_var($address, FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE)
-            || preg_match('/[\p{C}\p{Z}<>"\\\\]/u', $address) !== 0) {
+        if (!filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) || !MailboxSyntax::isValid($address)) {
             return RecipientStatus::Unknown;
         }
 

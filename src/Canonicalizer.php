@@ -32,8 +32,11 @@ final readonly class Canonicalizer
     private array $rules;
     private SpoofGuard $guard;
 
-    public function __construct(array $domainRules, array $protectedDomains)
-    {
+    public function __construct(
+        array $domainRules,
+        array $protectedDomains,
+        private bool $lowercaseAsciiLocalPart = false,
+    ) {
         $options = ['strip_plus', 'lowercase', ...array_keys(self::SEPARATORS)];
         $policies = array_fill_keys(self::GMAIL_DOMAINS, [...self::TAGGED, 'ignore_dots'])
             + array_fill_keys(self::PROTON_DOMAINS, [...self::TAGGED, 'ignore_dots', 'ignore_dashes', 'ignore_underscores'])
@@ -112,17 +115,15 @@ final readonly class Canonicalizer
             }
         }
         if (in_array('lowercase', $rules, true)) {
-            $local = mb_strtolower($local, 'UTF-8');
+            return mb_strtolower($local, 'UTF-8');
         }
 
-        return $local;
+        return $this->lowercaseAsciiLocalPart ? strtolower($local) : $local;
     }
 
     private static function validateMailbox(string $local, string $domain): void
     {
-        $email = $local . '@' . $domain;
-        if (strlen($local) > 64 || strlen($email) > 254 || preg_match('/[\p{C}\p{Z}]/u', $local) !== 0
-            || filter_var($email, FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE) === false) {
+        if (!MailboxSyntax::isValid($local . '@' . $domain)) {
             throw new InvalidAddress('Invalid mailbox syntax or length.');
         }
     }

@@ -7,7 +7,7 @@
 [`p5ych0/email-validator`](https://packagist.org/packages/p5ych0/email-validator) validates signup addresses in Laravel and standalone PHP. **Keep the original address for delivery** and use a separate, provider-specific key to spot repeat signups.
 
 ```bash
-composer require "p5ych0/email-validator:^0.2.1"
+composer require "p5ych0/email-validator:^0.2.2"
 ```
 
 ## Four addresses, three comparison keys
@@ -82,10 +82,10 @@ $result->reason();     // null
 Requires PHP 8.4 or later in the 8.x series and the `intl`, `mbstring`, `filter` and `hash` extensions. Supports Laravel 12 and 13. Enable `openssl` for SMTP with STARTTLS.
 
 ```bash
-composer require "p5ych0/email-validator:^0.2.1"
+composer require "p5ych0/email-validator:^0.2.2"
 ```
 
-Upgrading from 0.1.x requires updating the Composer constraint. If your constraint already allows 0.2.1, use `composer update p5ych0/email-validator`. Review [changes to comparison keys](#canonical-addresses) before upgrading. You can keep your published configuration.
+Upgrading from 0.1.x requires updating the Composer constraint. If your constraint already allows 0.2.2, use `composer update p5ych0/email-validator`. You can keep your published configuration. Review [provider rules](#canonical-addresses) when upgrading from 0.2.0 and [account lookup settings](#case-insensitive-account-lookup-for-ascii) before enabling ASCII lowercasing.
 
 To install the tagged release directly from GitHub, register the repository before running the command above.
 
@@ -332,7 +332,7 @@ Each network stage requires its configuration flag. For example, `smtp_recipient
 
 ## Canonical addresses
 
-Email canonicalization maps equivalent aliases to a single comparison key. Keep that key separate from the address used to send mail.
+Email canonicalization maps possible aliases to a comparison key. Keep that key separate from the address used to send mail. The receiving host defines what the local part means, including dots, tags and hyphens ([RFC 5321 §2.3.11](https://www.rfc-editor.org/rfc/rfc5321.html#section-2.3.11)).
 
 `canonicalize()` checks syntax and suspicious characters locally. It runs independently of TLD and disposable-domain lists, DNS and SMTP. Invalid input raises `P5ych0\EmailValidator\Exception\EmailValidationException` or a subclass.
 
@@ -358,9 +358,29 @@ Rules match the **exact domain** after IDNA conversion to lowercase ASCII. Only 
 
 The Fastmail rule covers `fastmail.ca`, `fastmail.cn`, `fastmail.com`, `fastmail.com.au`, `fastmail.fm`, `fastmail.im`, `fastmail.in`, `fastmail.jp`, `fastmail.mx`, `fastmail.net`, `fastmail.org`, `fastmail.to` and `fastmail.tw`. It does not rewrite subdomain addresses.
 
-All other domains preserve the local part unless configured explicitly. Subdomains, MX records and hosting providers never select a policy. A comparison key alone cannot establish mailbox ownership.
+All other domains preserve the local part by default. Subdomains, MX records and hosting providers never select a policy. A comparison key alone cannot establish mailbox ownership.
 
 **Upgrading from 0.2.0** can change canonical addresses and fingerprints for the newly covered domains. Recompute from the original addresses, check for collisions before updating unique indexes and resolve conflicts without automatically merging accounts.
+
+### Case-insensitive account lookup for ASCII
+
+SMTP preserves case before `@` and ignores case in the domain. A receiving server can distinguish `Jane` from `jane`, although relying on that distinction is discouraged ([RFC 5321 §2.4](https://www.rfc-editor.org/rfc/rfc5321.html#section-2.4)). A website cannot infer whether both mailboxes belong to one person ([RFC 6943 §3.4](https://www.rfc-editor.org/rfc/rfc6943.html#section-3.4)).
+
+If your application allows only one account for both spellings, set `'lowercase_ascii_local_part' => true` in the [published configuration](#publish-the-configuration) or the constructor.
+
+```php
+$validator = new EmailValidator(['lowercase_ascii_local_part' => true]);
+$email = $validator->parse('Jane@example.org');
+
+$email->original();                              // Jane@example.org
+$email->canonical();                             // jane@example.org
+$validator->canonicalize('jane@example.org');    // jane@example.org
+$validator->canonicalize('J.D+Tag@example.org'); // j.d+tag@example.org
+```
+
+The default is `false`. When enabled, ASCII letters `A-Z` become `a-z` in comparison keys on every domain, including domains with empty overrides. For example, `MÜLLER@example.org` becomes `mÜller@example.org`. Domain rules still control tag removal, punctuation and Unicode lowercasing. With the same fingerprint key and settings, both spellings of Jane produce the same fingerprint. The original value and the SMTP recipient retain their local part.
+
+Before enabling this policy on existing accounts, recompute keys and fingerprints from the originals and check for collisions. Do not automatically merge accounts. Send password resets to the verified address on file.
 
 ### Custom domain rules
 
@@ -383,9 +403,9 @@ $validator->canonicalize('Jane.Doe+news@mail.example.net'); // JaneDoe+news@mail
 
 - `strip_plus` removes the first `+` and everything after it.
 - `ignore_dots`, `ignore_dashes` and `ignore_underscores` remove `.`, `-` and `_` respectively.
-- `lowercase` converts the local part to lowercase.
+- `lowercase` converts the local part to lowercase using Unicode rules.
 
-Only enable a transformation when the provider delivers the variants to the same mailbox. Each entry replaces all rules for that domain. For example, `'icloud.com' => []` preserves the entire local part without changing `me.com` or `mac.com`. Gmail and Googlemail have a fixed policy and reject overrides. Review existing canonical addresses and fingerprints before changing a rule.
+Only enable provider transformations when the provider delivers the variants to the same mailbox. Each entry replaces the provider rules for that domain. For example, `'icloud.com' => []` disables the iCloud rule without changing `me.com` or `mac.com`. Gmail and Googlemail have a fixed policy and reject overrides. Review existing canonical addresses and fingerprints before changing a rule.
 
 ## Fingerprints
 
@@ -440,15 +460,37 @@ For strict uniqueness, enforce a bytewise unique constraint on the canonical add
 
 Selected checks run in the order below, regardless of the order in the list. Validation stops at the first failure.
 
-1. `invalid_address` or `invalid_domain` covers unsupported syntax, invalid IDNA and length limits. The local part may contain Unicode and is limited to 64 bytes. The entire address is limited to 254 bytes with an ASCII domain. Display names, comments, whitespace, quoted local parts and IP literals are rejected.
+1. `invalid_address` or `invalid_domain` covers [unsupported syntax, invalid IDNA and length limits](#mailbox-syntax-and-size-limits).
 2. `unknown_tld` rejects unknown top-level domains such as `.con` before loading the disposable list or performing network I/O.
 3. `suspicious` flags possible impersonation. ICU checks the local part and domain labels, including decoded Punycode. Lookalike checks include Gmail, Googlemail, Proton, Outlook, Hotmail, iCloud, Yahoo and additional protected domains. False positives and missed impersonations are possible.
 4. `disposable` indicates a match on a domain or parent domain at a label boundary. The list can be incomplete.
-5. `null_mx` means the domain explicitly declines mail. `no_mail` means no usable mail route was found. `dns_temporary` means resolution failed or the MX lookup limit prevented a decision.
+5. `null_mx` means the domain explicitly declines mail. `no_mail` means no usable mail route was found. `dns_temporary` means resolution failed or a [DNS lookup limit](#mail-routing) prevented a decision.
 6. With the greeting check alone, `smtp_no_public_route` means all candidate addresses were excluded by the IP policy. `smtp_unavailable` means the greeting or EHLO exchange could not be confirmed.
 7. With the recipient check enabled, only an explicit negative mailbox response at the recipient stage yields `recipient_rejected`. An inconclusive SMTP result allows registration.
 
 Only `dns_temporary` and `smtp_unavailable` set `isRetryable()` to `true`.
+
+### Mailbox syntax and size limits
+
+The signup rule accepts one unquoted mailbox with a fully qualified DNS name. [RFC 5321 §4.1.2](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.1.2) permits quoted local parts such as `"a b"@example.org` and recommends avoiding mailboxes that require quoting. This package deliberately rejects them, along with display names, comments, whitespace and IP literals.
+
+The parser accepts UTF-8 letters, combining marks and symbols in [unquoted atoms](https://www.rfc-editor.org/rfc/rfc5322.html#section-3.2.3). It preserves composed and decomposed spellings in the original. Each dot-separated atom must start with a base character. The signup policy excludes Unicode separators, controls, format characters, private-use and unassigned code points, default-ignorable characters and the blank Braille pattern (`U+2800`).
+
+[RFC 6531 §3.2](https://www.rfc-editor.org/rfc/rfc6531.html#section-3.2) covers SMTPUTF8 transport and [§3.3](https://www.rfc-editor.org/rfc/rfc6531.html#section-3.3) extends mailbox syntax. [RFC 6532 §3.1](https://www.rfc-editor.org/rfc/rfc6532.html#section-3.1) defines UTF-8 characters for message headers and [§3.2](https://www.rfc-editor.org/rfc/rfc6532.html#section-3.2) extends header syntax.
+
+The package applies the [SMTP size limits in RFC 5321 §4.5.3.1](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.5.3.1) in bytes after converting the domain to ASCII with IDNA.
+
+- The local part may use up to **64 UTF-8 bytes**. For example, 32 copies of `я` use all 64 bytes.
+- SMTP specifies **255 bytes** for the domain. DNS also limits the wire name to 255 bytes including label lengths and the root, leaving **253 bytes** in dotted text without a trailing dot. Each label has a 63-byte limit ([RFC 1035 §3.1](https://www.rfc-editor.org/rfc/rfc1035.html#section-3.1)).
+- A path such as `<user@example.org>` has a **256-byte** limit including the angle brackets. That leaves **254 bytes** for the address including `@`. With a one-byte local part the domain can occupy at most 252 bytes.
+
+### Mail routing
+
+With DNS checks enabled, the resolver follows up to eight CNAME redirects on the recipient domain and considers up to three distinct MX hosts in preference order. Only an empty MX answer for the resolved name permits an implicit MX using its A or AAAA records. Explicit MX hosts without usable addresses and temporary DNS failures never trigger this fallback ([RFC 5321 §5.1](https://www.rfc-editor.org/rfc/rfc5321.html#section-5.1)).
+
+An MX target must name the host that owns the address record directly ([RFC 2181 §10.3](https://www.rfc-editor.org/rfc/rfc2181.html#section-10.3)). The resolver skips addresses reported under another name.
+
+A single `MX 0 .` explicitly declines mail. Validation returns `null_mx` without trying A, AAAA or SMTP. Publishing other MX records alongside it violates [RFC 7505 §3](https://www.rfc-editor.org/rfc/rfc7505.html#section-3). The package rejects that mixed configuration as `no_mail`.
 
 ## Optional SMTP check
 
@@ -473,7 +515,7 @@ Replace `mail.example.org` with your own fully qualified client hostname. Choose
 - With `check_smtp` enabled and `check_smtp_recipient` disabled, the client checks only the greeting and EHLO reply. The server sees the client IP and EHLO name. No mailbox is transmitted.
 - With SMTP and recipient checks enabled, the recipient check uses the same connection. A failed SMTP handshake, timeout, policy refusal, unavailable public route or TLS failure yields `unknown`. The registration rule still passes if all prior checks passed.
 
-The resolver considers up to three distinct MX hosts in preference order. It falls back to A and AAAA on the submitted domain only when there is no MX record. The client uses the resolved addresses directly, skips private and special-use addresses and attempts up to three distinct public IPs on TCP port 25. Connection attempts share one time budget. System DNS queries have separate timeouts.
+The client uses the [resolved addresses](#mail-routing) directly, skips private and special-use addresses and attempts up to three distinct public IPs on TCP port 25. Connection attempts share one time budget. System DNS queries have separate timeouts.
 
 ### TLS policy for the recipient check
 

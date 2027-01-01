@@ -41,7 +41,11 @@ return [
     // Extra names checked by ICU for visually similar spellings.
     'protected_domains' => [],
 
-    // Each entry replaces the built-in rules for one exact domain. Use [] to preserve its local part.
+    // Lowercase A-Z in comparison keys for every domain, including custom overrides.
+    // This affects fingerprints but never changes the original address or SMTP recipient.
+    'lowercase_ascii_local_part' => false,
+
+    // Each entry replaces the built-in rules for one exact domain. Use [] to remove its rules.
     // Subdomains and custom domains hosted by the same provider need their own entries.
     // Available rules: lowercase, strip_plus, ignore_dots, ignore_dashes, ignore_underscores.
     // Use only transformations the provider treats as equivalent. Gmail and Googlemail are fixed.

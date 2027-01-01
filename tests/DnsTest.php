@@ -47,6 +47,20 @@ final class DnsTest extends TestCase
         ]);
     }
 
+    public function testExplicitMxRequiresAnAddressOnTheNamedHost(): void
+    {
+        $this->assertRouting(MailDomainChecker::INVALID, [
+            ['example.org', DNS_MX, [self::mx('mx.test')]],
+            ['mx.test', DNS_A, [['host' => 'other.test', 'ip' => '192.0.2.7']]],
+            ['mx.test', DNS_AAAA, [['host' => 'other.test', 'ipv6' => '2001:db8::7']]],
+        ]);
+        $this->assertRouting(MailDomainChecker::VALID, [
+            ['example.org', DNS_MX, [self::mx('mx.test')]],
+            ['mx.test', DNS_A, []],
+            ['mx.test', DNS_AAAA, [['host' => 'MX.TEST.', 'ipv6' => '2001:db8::7']]],
+        ]);
+    }
+
     public function testAnInvalidTargetDoesNotTriggerAddressLookups(): void
     {
         foreach (['127.0.0.1', 'bad@test.org', 'mx..test', 'localhost'] as $target) {
@@ -82,6 +96,44 @@ final class DnsTest extends TestCase
             ['example.org', DNS_A, false],
             ['example.org', DNS_AAAA, self::AAAA],
         ]);
+    }
+
+    public function testAnAliasIsResolvedBeforeConsideringAnImplicitExchanger(): void
+    {
+        $alias = [['type' => 'CNAME', 'target' => 'Mail.Test.']];
+        $this->assertRouting(MailDomainChecker::NULL_MX, [
+            ['example.org', DNS_MX, $alias],
+            ['mail.test', DNS_MX, [self::mx('.', 0)]],
+        ]);
+        $this->assertRouting(MailDomainChecker::VALID, [
+            ['example.org', DNS_MX, $alias],
+            ['mail.test', DNS_MX, []],
+            ['mail.test', DNS_A, []],
+            ['mail.test', DNS_AAAA, self::AAAA],
+        ]);
+        $this->assertRouting(MailDomainChecker::VALID, [
+            ['example.org', DNS_MX, [...$alias, self::mx('mx.test')]],
+            ['mx.test', DNS_A, []],
+            ['mx.test', DNS_AAAA, self::AAAA],
+        ]);
+    }
+
+    public function testBrokenAliasesCannotTriggerImplicitDeliveryOrUnboundedLookups(): void
+    {
+        $this->assertRouting(MailDomainChecker::INVALID, [
+            ['example.org', DNS_MX, [['type' => 'CNAME', 'target' => 'bad..test']]],
+        ]);
+        $this->assertRouting(MailDomainChecker::INVALID, [
+            ['example.org', DNS_MX, [['type' => 'CNAME', 'target' => 'alias.test']]],
+            ['alias.test', DNS_MX, [['type' => 'CNAME', 'target' => 'EXAMPLE.ORG.']]],
+        ]);
+        $queries = 0;
+        $checker = new MailDomainChecker(static function (string $host, int $type) use (&$queries) {
+            self::assertSame(DNS_MX, $type);
+            self::assertLessThanOrEqual(9, ++$queries);
+            return [['type' => 'CNAME', 'target' => "alias$queries.test"]];
+        });
+        self::assertSame(MailDomainChecker::TEMPORARY, $checker->check('example.org'));
     }
 
     public function testMissingOrMalformedAddressesAreInsufficient(): void
