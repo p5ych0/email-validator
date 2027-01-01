@@ -34,6 +34,7 @@ final readonly class EmailValidator
         ?SmtpProbe $smtp = null,
         ?CacheInterface $cache = null,
     ) {
+        $localPartCase = LocalPartCase::fromConfig($config);
         $config += require __DIR__ . '/../config/email-validator.php';
         $key = $config['fingerprint_key'];
         if ($key !== null && (!is_string($key) || strlen($key) < 32)) {
@@ -44,13 +45,10 @@ final readonly class EmailValidator
             $config['fingerprint_format'],
             $config['fingerprint_length'],
         );
-        if (!is_bool($config['lowercase_ascii_local_part'])) {
-            throw new InvalidArgumentException('Set lowercase_ascii_local_part to true or false.');
-        }
         $this->canonicalizer = new Canonicalizer(
             $config['domain_rules'],
             $config['protected_domains'],
-            $config['lowercase_ascii_local_part'],
+            $localPartCase,
         );
         $this->disposable = new DisposableDomains(
             $config['blocked_domains'],

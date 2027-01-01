@@ -7,8 +7,10 @@
 [`p5ych0/email-validator`](https://packagist.org/packages/p5ych0/email-validator) validates signup addresses in Laravel and standalone PHP. **Keep the original address for delivery** and use a separate, provider-specific key to spot repeat signups.
 
 ```bash
-composer require "p5ych0/email-validator:^0.2.2"
+composer require "p5ych0/email-validator:^0.2.3"
 ```
+
+**Upgrading to 0.2.3?** The default comparison mode is now `unicode`. [Check stored keys and fingerprints](#upgrading-to-023) before switching.
 
 ## Four addresses, three comparison keys
 
@@ -82,10 +84,10 @@ $result->reason();     // null
 Requires PHP 8.4 or later in the 8.x series and the `intl`, `mbstring`, `filter` and `hash` extensions. Supports Laravel 12 and 13. Enable `openssl` for SMTP with STARTTLS.
 
 ```bash
-composer require "p5ych0/email-validator:^0.2.2"
+composer require "p5ych0/email-validator:^0.2.3"
 ```
 
-Upgrading from 0.1.x requires updating the Composer constraint. If your constraint already allows 0.2.2, use `composer update p5ych0/email-validator`. You can keep your published configuration. Review [provider rules](#canonical-addresses) when upgrading from 0.2.0 and [account lookup settings](#case-insensitive-account-lookup-for-ascii) before enabling ASCII lowercasing.
+Upgrading from 0.1.x requires updating the Composer constraint. If your constraint already allows 0.2.3, review the [upgrade steps](#upgrading-to-023) and use `composer update p5ych0/email-validator`.
 
 To install the tagged release directly from GitHub, register the repository before running the command above.
 
@@ -106,6 +108,14 @@ php artisan vendor:publish --tag=email-validator-config
 Edit `config/email-validator.php` in the application. Repeating the command skips an existing file. Using `--force` replaces your settings with the package defaults. If you cache configuration, rebuild it with `php artisan config:cache` after editing and restart long-running workers.
 
 See [custom domain rules](#custom-domain-rules) for examples. Standalone PHP callers can pass the same settings to `new EmailValidator($config)`.
+
+### Upgrading to 0.2.3
+
+**The default changed.** Without an explicit setting, `Іван@example.org` and `іван@example.org` now share one comparison key. This can change lookups, fingerprints and unique indexes even on domains without provider rules.
+
+1. Choose [a case mode](#local-part-case) before deploying. To keep the 0.2.2 comparison policy, use `provider` for the previous default or `ascii` if you enabled ASCII lowercasing. Existing `lowercase_ascii_local_part` settings still map `false` to `provider` and `true` to `ascii`, including published Laravel configs. An explicit `local_part_case` takes precedence. Remove the legacy key when migrating.
+2. Recompute candidate keys and any fingerprints from the stored originals with the chosen settings and the existing secret. Review collisions and rejected addresses before writing. Never merge accounts automatically or reconstruct an original from a key.
+3. Switch stored keys, indexes and lookup code together. Refresh Laravel's configuration cache and restart long-running workers. If upgrading from 0.2.0, also review the [provider changes](#canonical-addresses).
 
 ## Validate in Laravel
 
@@ -338,16 +348,19 @@ Email canonicalization maps possible aliases to a comparison key. Keep that key 
 
 ```php
 $validator->canonicalize('Jane.Doe+promo@googlemail.com'); // janedoe@gmail.com
-$validator->canonicalize('Jane.Doe+promo@company.org');    // Jane.Doe+promo@company.org
+$validator->canonicalize('Jane.Doe+promo@company.org');    // jane.doe+promo@company.org
 $validator->canonicalize('J_ane-D.oe+promo@proton.me');    // janedoe@proton.me
 $validator->canonicalize('Jane.Doe+promo@outlook.com');   // jane.doe@outlook.com
 $validator->canonicalize('Jane.Doe+promo@icloud.com');    // jane.doe@icloud.com
 $validator->canonicalize('Jane.Doe+promo@fastmail.fm');   // jane.doe@fastmail.fm
 $validator->canonicalize('Jane.Doe-shop@yahoo.com');      // jane.doe-shop@yahoo.com
 $validator->canonicalize('info@bücher.de');               // info@xn--bcher-kva.de
+$validator->canonicalize('Іван@пошта.укр');               // іван@xn--80a1acn3a.xn--j1amh
 ```
 
-Rules match the **exact domain** after IDNA conversion to lowercase ASCII. Only `googlemail.com` maps to another domain. DNS and SMTP still use the submitted domain. Removing a tag drops the first `+` and everything after it.
+The validator converts international domains to lowercase ASCII with IDNA before TLD checks, provider matching, disposable lists and DNS. For example, [`.укр`](https://www.iana.org/domains/root/db/xn--j1amh.html) becomes `.xn--j1amh`. With SMTPUTF8, the recipient above is `Іван@xn--80a1acn3a.xn--j1amh`. The local part keeps its original bytes. `Email::original()` returns the entire submitted address, including the Unicode domain.
+
+Rules match the **exact domain**. Only `googlemail.com` maps to another domain for comparison. DNS and SMTP still use the submitted domain. Removing a tag drops the first `+` and everything after it. The list below describes provider rules before the [application's case policy](#local-part-case).
 
 - **Gmail** (`gmail.com`, `googlemail.com`) lowercases the local part, removes tags and dots, and uses `gmail.com`.
 - **Proton Mail** (`proton.me`, `protonmail.com`, `protonmail.ch`, `pm.me`) lowercases and removes tags, dots, hyphens and underscores. Each domain keeps its own key.
@@ -358,29 +371,35 @@ Rules match the **exact domain** after IDNA conversion to lowercase ASCII. Only 
 
 The Fastmail rule covers `fastmail.ca`, `fastmail.cn`, `fastmail.com`, `fastmail.com.au`, `fastmail.fm`, `fastmail.im`, `fastmail.in`, `fastmail.jp`, `fastmail.mx`, `fastmail.net`, `fastmail.org`, `fastmail.to` and `fastmail.tw`. It does not rewrite subdomain addresses.
 
-All other domains preserve the local part by default. Subdomains, MX records and hosting providers never select a policy. A comparison key alone cannot establish mailbox ownership.
+All other domains retain tags and punctuation. The case mode still applies. Subdomains, MX records and hosting providers never select a policy. A comparison key alone cannot establish mailbox ownership.
 
 **Upgrading from 0.2.0** can change canonical addresses and fingerprints for the newly covered domains. Recompute from the original addresses, check for collisions before updating unique indexes and resolve conflicts without automatically merging accounts.
 
-### Case-insensitive account lookup for ASCII
+### Local part case
 
 SMTP preserves case before `@` and ignores case in the domain. A receiving server can distinguish `Jane` from `jane`, although relying on that distinction is discouraged ([RFC 5321 §2.4](https://www.rfc-editor.org/rfc/rfc5321.html#section-2.4)). A website cannot infer whether both mailboxes belong to one person ([RFC 6943 §3.4](https://www.rfc-editor.org/rfc/rfc6943.html#section-3.4)).
 
-If your application allows only one account for both spellings, set `'lowercase_ascii_local_part' => true` in the [published configuration](#publish-the-configuration) or the constructor.
+Set `local_part_case` in the [published configuration](#publish-the-configuration) or constructor. Use one of these three strings.
+
+- **`unicode` (default)** applies full Unicode case folding with canonical normalization on every domain. `MÜLLER` becomes `müller`, `Іван` becomes `іван` and both `Straße` and `STRASSE` become `strasse`.
+- **`ascii`** lowercases ASCII A-Z in addition to the provider rules. On `example.org`, `MÜLLER` becomes `mÜller` and `Іван` stays `Іван`.
+- **`provider`** applies only the provider rules. On `example.org`, `Jane` and `jane` stay distinct.
 
 ```php
-$validator = new EmailValidator(['lowercase_ascii_local_part' => true]);
-$email = $validator->parse('Jane@example.org');
+$validator = new EmailValidator(['local_part_case' => 'unicode']);
+$email = $validator->parse('Іван@example.org');
 
-$email->original();                              // Jane@example.org
-$email->canonical();                             // jane@example.org
-$validator->canonicalize('jane@example.org');    // jane@example.org
+$email->original();                               // Іван@example.org
+$email->canonical();                              // іван@example.org
+$validator->canonicalize('ІВАН@example.org');     // іван@example.org
 $validator->canonicalize('J.D+Tag@example.org'); // j.d+tag@example.org
 ```
 
-The default is `false`. When enabled, ASCII letters `A-Z` become `a-z` in comparison keys on every domain, including domains with empty overrides. For example, `MÜLLER@example.org` becomes `mÜller@example.org`. Domain rules still control tag removal, punctuation and Unicode lowercasing. With the same fingerprint key and settings, both spellings of Jane produce the same fingerprint. The original value and the SMTP recipient retain their local part.
+Every mode keeps the provider's tag and punctuation rules. In `unicode` mode, full folding replaces provider lowercasing. The validator decomposes the local part to NFD, applies `MB_CASE_FOLD` and stores the canonically equivalent NFC form for compact keys ([Unicode D145](https://www.unicode.org/versions/Unicode17.0.0/core-spec/chapter-3/#G53523)). Composed and decomposed accents match. Accents remain significant. This policy does not transliterate between scripts.
 
-Before enabling this policy on existing accounts, recompute keys and fingerprints from the originals and check for collisions. Do not automatically merge accounts. Send password resets to the verified address on file.
+The original and the resulting key must both pass [syntax and byte limits](#mailbox-syntax-and-size-limits). A key that grows beyond 64 local bytes or 254 total bytes fails validation without truncation. With spoof checking enabled, Unicode mode also checks the folded local part.
+
+**Delivery.** Use `check()` to apply the signup checks. If your application requires a fingerprint before sending, [configure a key](#configure-the-fingerprint-key) and [save the original, canonical value and fingerprint together](#eloquent-casts). Queue mail only after the write commits. Use the stored original for delivery and the verified address on file for account recovery. A failed check, unavailable fingerprint or failed write should stop that workflow. The package never sends a message.
 
 ### Custom domain rules
 
@@ -393,17 +412,17 @@ Add entries to `domain_rules` in the [published configuration](#publish-the-conf
 ],
 ```
 
-With these settings, the same local part produces different comparison keys.
+With these settings and the default `unicode` mode, the same local part produces different comparison keys.
 
 ```php
 $validator->canonicalize('Jane.Doe+news@example.org');      // jane.doe@example.org
-$validator->canonicalize('Jane.Doe+news@sub.example.org');  // Jane.Doe+news@sub.example.org
-$validator->canonicalize('Jane.Doe+news@mail.example.net'); // JaneDoe+news@mail.example.net
+$validator->canonicalize('Jane.Doe+news@sub.example.org');  // jane.doe+news@sub.example.org
+$validator->canonicalize('Jane.Doe+news@mail.example.net'); // janedoe+news@mail.example.net
 ```
 
 - `strip_plus` removes the first `+` and everything after it.
 - `ignore_dots`, `ignore_dashes` and `ignore_underscores` remove `.`, `-` and `_` respectively.
-- `lowercase` converts the local part to lowercase using Unicode rules.
+- `lowercase` uses Unicode lowercase mapping in `provider` and `ascii` modes. The `unicode` mode already folds case on all domains, including empty overrides.
 
 Only enable provider transformations when the provider delivers the variants to the same mailbox. Each entry replaces the provider rules for that domain. For example, `'icloud.com' => []` disables the iCloud rule without changing `me.com` or `mac.com`. Gmail and Googlemail have a fixed policy and reject overrides. Review existing canonical addresses and fingerprints before changing a rule.
 

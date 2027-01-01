@@ -21,6 +21,11 @@ final class EmailValidationServiceProvider extends ServiceProvider
 
     public function register(): void
     {
+        // Resolve a published 0.2.2 setting before Laravel supplies the new default.
+        $config = $this->app->make('config');
+        if ($config->has('email-validator.lowercase_ascii_local_part') && !$config->has('email-validator.local_part_case')) {
+            $config->set('email-validator.local_part_case', LocalPartCase::fromConfig($config->get('email-validator'))->value);
+        }
         $this->mergeConfigFrom(self::CONFIG, 'email-validator');
         $this->app->instance(ValidatedEmails::class, new ValidatedEmails());
 

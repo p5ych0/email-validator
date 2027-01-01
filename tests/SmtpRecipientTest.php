@@ -74,7 +74,7 @@ final class SmtpRecipientTest extends TestCase
             self::REPLIES . "250 OK\r\n",
             str_replace(self::ORIGINAL, 'Jane+Tag@xn--bcher-kva.de', self::ENVELOPE),
             $address,
-            settings: ['lowercase_ascii_local_part' => true],
+            settings: ['local_part_case' => 'ascii'],
         );
         self::assertSame('accepted', $result->recipientStatus());
         self::assertSame($address, $result->email()->original());
@@ -189,6 +189,18 @@ final class SmtpRecipientTest extends TestCase
         self::assertSame('accepted', $result->recipientStatus());
     }
 
+    public function testUkrainianRecipientKeepsLocalSpellingAndUsesPunycodeOnlyForTheDomain(): void
+    {
+        $result = $this->dialogue(
+            self::READY . "250-server\r\n250 SMTPUTF8\r\n250 OK\r\n250 OK\r\n",
+            self::SECURE . "MAIL FROM:<> SMTPUTF8\r\nRCPT TO:<Іван@xn--80a1acn3a.xn--j1amh>\r\nQUIT\r\n",
+            'Іван@пошта.укр',
+        );
+        self::assertSame('accepted', $result->recipientStatus());
+        self::assertSame('Іван@пошта.укр', $result->email()->original());
+        self::assertSame('іван@xn--80a1acn3a.xn--j1amh', $result->canonical());
+    }
+
     public function testUtf8RecipientKeepsCombiningMarksOnTheWire(): void
     {
         $local = "Jose\u{0301}";
@@ -196,8 +208,15 @@ final class SmtpRecipientTest extends TestCase
             self::READY . "250-server\r\n250 SMTPUTF8\r\n250 OK\r\n250 OK\r\n",
             self::SECURE . "MAIL FROM:<> SMTPUTF8\r\nRCPT TO:<{$local}@xn--bcher-kva.de>\r\nQUIT\r\n",
             $local . '@bücher.de',
+            settings: ['fingerprint_key' => str_repeat('k', 32)],
         );
         self::assertSame('accepted', $result->recipientStatus());
+        self::assertSame($local . '@bücher.de', $result->email()->original());
+        self::assertSame('josé@xn--bcher-kva.de', $result->canonical());
+        self::assertSame(
+            (new EmailValidator())->fingerprint('josé@xn--bcher-kva.de', str_repeat('k', 32)),
+            $result->email()->fingerprint(),
+        );
     }
 
     public function testUnreachableRoutesFailOpenOnlyAtTheRecipientStage(): void
@@ -236,7 +255,7 @@ final class SmtpRecipientTest extends TestCase
     {
         return new MailDomainChecker(static fn (string $host, int $type) => match ([$host, $type]) {
             ['googlemail.com', DNS_MX], ['xn--bcher-kva.de', DNS_MX],
-            ['fastmail.fm', DNS_MX] => [['target' => 'mx.example.org.', 'pri' => 0]],
+            ['xn--80a1acn3a.xn--j1amh', DNS_MX], ['fastmail.fm', DNS_MX] => [['target' => 'mx.example.org.', 'pri' => 0]],
             ['mx.example.org', DNS_A] => [['ip' => '1.1.1.1'], ['ip' => '1.0.0.1']],
             ['mx.example.org', DNS_AAAA] => [],
             default => self::fail('Unexpected DNS query.'),

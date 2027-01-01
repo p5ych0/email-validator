@@ -50,7 +50,7 @@ final class EmailValidatorTest extends TestCase
         $result = $validator->check('Name.Test+tag@EXAMPLE.ORG');
         self::assertTrue($result->isValid());
         self::assertNull($result->reason());
-        self::assertSame('Name.Test+tag@example.org', $result->canonical());
+        self::assertSame('name.test+tag@example.org', $result->canonical());
         self::assertSame('nametest@gmail.com', $validator->check('Name.Test+tag@googlemail.com')->canonical());
         self::assertSame([
             ['example.org', DNS_MX], ['aspmx.l.google.com', DNS_A],
