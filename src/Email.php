@@ -13,9 +13,9 @@ final readonly class Email implements Stringable, JsonSerializable
 {
     /** @internal Use EmailValidator::parse() or ValidationResult::email(). */
     public function __construct(
-        private string $original,
-        private string $canonical,
-        private ?string $fingerprint,
+        #[\SensitiveParameter] private string $original,
+        #[\SensitiveParameter] private string $canonical,
+        #[\SensitiveParameter] private ?string $fingerprint,
     ) {
     }
 

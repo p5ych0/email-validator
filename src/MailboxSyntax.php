@@ -13,7 +13,7 @@ final class MailboxSyntax
     private const string ATEXT = '[a-zA-Z0-9!#$%&\'*+\/=?^_`{|}~\x{80}-\x{10FFFF}-]';
     private const string DOT_ATOM = '/\A' . self::ATEXT . '++(?:\.' . self::ATEXT . '++)*\z/u';
 
-    public static function isValid(string $address): bool
+    public static function isValid(#[\SensitiveParameter] string $address): bool
     {
         if (strlen($address) > 254) {
             return false;

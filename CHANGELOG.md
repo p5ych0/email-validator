@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.4](https://github.com/p5ych0/email-validator/releases/tag/v0.2.4) (2027-01-01)
+
+- Read a `safe_email` failure code from Laravel's `failed()`, an optional `:reason` message placeholder or a rejected FormRequest field's `emailResult()`. Keep generic messages by default.
+- Check protected domain suffixes for ASCII lookalikes such as `gmaiI.com` and `0utlook.com` before DNS.
+- Treat `tempmail.com` and its subdomains as disposable unless a local override applies.
+- Accept separate scripts across `+` in addresses such as `jane+тест@ukr.net`. Preserve provider-specific alias rules. Check mixed number systems and invisible marks across the entire local part, including tags that a provider strips.
+- Redact address, local-part and key arguments in package exception traces, including Laravel facade and Eloquent cast calls.
+
 ## [0.2.3](https://github.com/p5ych0/email-validator/releases/tag/v0.2.3) (2027-01-01)
 
 - **Changed default.** The new `local_part_case` setting defaults to `unicode`. Review [the upgrade steps](https://github.com/p5ych0/email-validator/blob/v0.2.3/README.md#upgrading-to-023) before deploying. Recompute keys and stored fingerprints from originals and resolve collisions before updating indexes.

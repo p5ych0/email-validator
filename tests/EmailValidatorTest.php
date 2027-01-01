@@ -58,6 +58,92 @@ final class EmailValidatorTest extends TestCase
         ], $queries);
     }
 
+    public function testMixedLatinAndCyrillicLabelsAreRejectedBeforeDnsInEitherNotation(): void
+    {
+        $validator = new EmailValidator([], new MailDomainChecker(static function () {
+            self::fail('Mixed-script domains must fail before DNS.');
+        }));
+        foreach ([
+            "gma\u{0456}\u{0406}.com", 'xn--gma-lhda.com',
+            "\u{043E}utlo\u{043E}k.com", 'xn--utlok-iyee.com',
+            "www.\u{0440}r\u{043E}t\u{043E}n.me", 'www.xn--rtn-sedbi.me',
+            "u\u{043A}r.net", 'xn--ur-2lc.net',
+            "п\u{006F}шта.укр", 'xn--o-8sb7bn3a.xn--j1amh',
+            "m\u{0430}il.example.org",
+        ] as $domain) {
+            $result = $validator->check('jane@' . $domain);
+            self::assertSame(ValidationResult::SUSPICIOUS, $result->reason(), $domain);
+            self::assertNull($result->email());
+            self::assertNull($result->canonical());
+        }
+    }
+
+    public function testScriptsMayDifferBetweenDomainLabelsAndTheLocalPart(): void
+    {
+        $validator = new EmailValidator(['check_dns' => false]);
+        foreach (['пошта.укр', 'пошта.com', 'пошта.example.org', 'mail.пошта.укр', 'gmail.com', 'outlook.com'] as $domain) {
+            self::assertTrue($validator->isValid('jane@' . $domain), $domain);
+        }
+        self::assertTrue($validator->isValid('Іван@example.org'));
+    }
+
+    public function testAsciiLookalikesAreCheckedOnlyAgainstProtectedDomainSuffixes(): void
+    {
+        $validator = new EmailValidator(['protected_domains' => ['login.example.org']], new MailDomainChecker(static function () {
+            self::fail('A suspicious domain must fail before DNS.');
+        }));
+        foreach (['gmaiI.com', 'gmaii.com', 'www.GMAII.COM', '0utlook.com', 'outl00k.com', 'news.l0gin.example.org'] as $domain) {
+            $address = 'jane@' . $domain;
+            self::assertSame(ValidationResult::SUSPICIOUS, $validator->check($address)->reason(), $domain);
+            self::assertSame(strtolower($address), $validator->check($address, ['syntax'])->canonical());
+        }
+        foreach (['GMAIL.COM', 'Outlook.com', 'login.example.org', '0utlook.com.example.org', 'mygmaii.com', 'example0.net'] as $domain) {
+            self::assertTrue($validator->isValid('jane@' . $domain, ['spoof']), $domain);
+        }
+    }
+
+    public function testExtraProtectedDomainsCannotBlockTheOriginalOrExemptItsLookalike(): void
+    {
+        $validator = new EmailValidator([
+            'check_dns' => false,
+            'protected_domains' => ['gmaii.com', 'login.gmail.com'],
+        ]);
+        self::assertTrue($validator->isValid('jane@gmail.com'));
+        self::assertTrue($validator->isValid('jane@login.gmail.com'));
+        self::assertSame(ValidationResult::SUSPICIOUS, $validator->check('jane@gmaii.com')->reason());
+        self::assertSame(ValidationResult::SUSPICIOUS, $validator->check('jane@l0gin.gmail.com')->reason());
+    }
+
+    public function testPlusSeparatesScriptsWithoutChangingProviderAliasRules(): void
+    {
+        $validator = new EmailValidator(['check_dns' => false, 'fingerprint_key' => str_repeat('k', 32)]);
+        foreach ([
+            'jane+тест@ukr.net' => 'jane+тест@ukr.net',
+            'Jane+Тест@ukr.net' => 'jane+тест@ukr.net',
+            'Іван+News+Тест@example.org' => 'іван+news+тест@example.org',
+            'Jane+Тест@outlook.com' => 'jane@outlook.com',
+        ] as $original => $key) {
+            $result = $validator->check($original);
+            self::assertTrue($result->isValid(), $original);
+            self::assertSame($original, $result->email()->original());
+            self::assertSame($key, $result->canonical());
+            self::assertSame($validator->fingerprint($key), $result->email()->fingerprint());
+        }
+        self::assertNotSame($validator->parse('jane@ukr.net')->fingerprint(), $validator->parse('jane+тест@ukr.net')->fingerprint());
+    }
+
+    public function testPlusDoesNotHideSpoofingWithinSegmentsOrOtherIcuWarnings(): void
+    {
+        $validator = new EmailValidator(['check_dns' => false]);
+        foreach ([
+            "j\u{0430}ne+тест", "jane+t\u{0435}st", "jane+тест+t\u{0435}st",
+            'jane.тест', 'jane1+١', "jane+тест\u{0301}\u{0301}",
+        ] as $local) {
+            self::assertSame(ValidationResult::SUSPICIOUS, $validator->check($local . '@ukr.net')->reason(), $local);
+        }
+        self::assertSame(ValidationResult::SUSPICIOUS, $validator->check('jane1+١@gmail.com')->reason());
+    }
+
     public function testExplicitlyDisabledDnsDoesNotDisableLocalChecks(): void
     {
         $validator = new EmailValidator([

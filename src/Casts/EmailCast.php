@@ -17,13 +17,21 @@ final class EmailCast implements CastsAttributes, SerializesCastableAttributes
     // Never sync derived columns back to a model just because it was read.
     public bool $withoutObjectCaching = true;
 
-    public function get(Model $model, string $key, mixed $value, array $attributes): ?Email
-    {
+    public function get(
+        #[\SensitiveParameter] Model $model,
+        string $key,
+        #[\SensitiveParameter] mixed $value,
+        #[\SensitiveParameter] array $attributes,
+    ): ?Email {
         return $this->parseEmail($value);
     }
 
-    public function serialize(Model $model, string $key, mixed $value, array $attributes): ?string
-    {
+    public function serialize(
+        #[\SensitiveParameter] Model $model,
+        string $key,
+        #[\SensitiveParameter] mixed $value,
+        #[\SensitiveParameter] array $attributes,
+    ): ?string {
         return $value?->original();
     }
 }

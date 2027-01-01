@@ -19,7 +19,7 @@ final readonly class CheckSet
     ) {
     }
 
-    public static function fromConfig(array $config): self
+    public static function fromConfig(#[\SensitiveParameter] array $config): self
     {
         $dns = $config['check_dns'] === true;
         $smtp = $dns && $config['check_smtp'] === true;

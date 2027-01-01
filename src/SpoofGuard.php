@@ -11,7 +11,7 @@ final readonly class SpoofGuard
 {
     private Spoofchecker $checker;
 
-    /** @var array<string, string> */
+    /** @var array<int, array<string, string>> Protected names by label count, built-ins first. */
     private array $protected;
 
     public function __construct(array $protected)
@@ -20,19 +20,30 @@ final readonly class SpoofGuard
         $domains = [];
         foreach ($protected as $domain) {
             $ascii = DomainName::ascii($domain);
-            $domains[$ascii] = DomainName::unicode($ascii);
+            $domains[substr_count($ascii, '.') + 1][$ascii] = DomainName::unicode($ascii);
         }
         $this->protected = $domains;
     }
 
-    public function verifyPart(string $part): void
+    public function verifyPart(#[\SensitiveParameter] string $part): void
     {
-        if ($this->checker->isSuspicious($part)) {
-            throw new SuspiciousAddress('Suspicious characters in the address.');
+        if (!$this->checker->isSuspicious($part, $issues)) {
+            return;
         }
+
+        // Only a script change across '+' is acceptable. Mixed numbers, invisible
+        // marks and other warnings still apply to the entire local part.
+        if ($issues === Spoofchecker::SINGLE_SCRIPT && str_contains($part, '+')
+            && array_all(explode('+', $part), fn (#[\SensitiveParameter] string $segment): bool =>
+                !$this->checker->isSuspicious($segment)
+            )) {
+            return;
+        }
+
+        throw new SuspiciousAddress('Suspicious characters in the address.');
     }
 
-    public function verify(array $localParts, string $ascii): void
+    public function verify(#[\SensitiveParameter] array $localParts, string $ascii): void
     {
         $labels = explode('.', DomainName::unicode($ascii));
         // A Cyrillic name with a Latin TLD is legitimate. Check each label separately.
@@ -40,11 +51,19 @@ final readonly class SpoofGuard
             $this->verifyPart($part);
         }
 
-        foreach ($this->protected as $domain => $name) {
-            $depth = substr_count($domain, '.') + 1;
+        foreach ($this->protected as $depth => $names) {
+            if (count($labels) < $depth) {
+                continue;
+            }
             $suffix = implode('.', array_slice($labels, -$depth));
-            if ($suffix !== $name && $this->resembles($suffix, $name)) {
-                throw new SuspiciousAddress('Domain resembles a protected domain.');
+            foreach ($names as $name) {
+                // A later lookalike cannot displace a protected name. Still check more specific names.
+                if ($suffix === $name) {
+                    break;
+                }
+                if ($this->resembles($suffix, $name)) {
+                    throw new SuspiciousAddress('Domain resembles a protected domain.');
+                }
             }
         }
     }
@@ -52,6 +71,12 @@ final readonly class SpoofGuard
     private function resembles(string $suffix, string $protected): bool
     {
         if ($this->checker->areConfusable($suffix, $protected)) {
+            return true;
+        }
+
+        // IDNA lowercases capital I before ICU can compare it to l. Compare
+        // i/l/1 and o/0 only for protected names, never for routing or keys.
+        if (strtr($suffix, 'i10', 'llo') === strtr($protected, 'i10', 'llo')) {
             return true;
         }
 

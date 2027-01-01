@@ -5,10 +5,30 @@ declare(strict_types=1);
 namespace P5ych0\EmailValidator\Tests;
 
 use P5ych0\EmailValidator\Disposable\DisposableDomains;
+use P5ych0\EmailValidator\EmailValidator;
+use P5ych0\EmailValidator\ValidationResult;
 use PHPUnit\Framework\TestCase;
 
 final class DisposableTest extends TestCase
 {
+    public function testTempMailUsesWholeLabelsAndRespectsLocalPolicy(): void
+    {
+        $validator = new EmailValidator([
+            'check_dns' => false,
+            'blocked_domains' => ['elsewhere.org'],
+            'allowed_domains' => ['team.tempmail.com'],
+        ]);
+        foreach (['tempmail.com', 'MX.TempMail.COM'] as $domain) {
+            $email = 'jane@' . $domain;
+            self::assertSame(ValidationResult::DISPOSABLE, $validator->check($email)->reason());
+            self::assertTrue($validator->isValid($email, ['syntax', 'spoof']));
+        }
+        foreach (['team.tempmail.com', 'news.team.tempmail.com', 'nottempmail.com', 'tempmail.com.example.org'] as $domain) {
+            self::assertTrue($validator->isValid('jane@' . $domain), $domain);
+        }
+        self::assertFalse((new DisposableDomains(allowed: ['tempmail.com']))->contains('mx.tempmail.com'));
+    }
+
     public function testPublicListMatchesOnlyWholeLabels(): void
     {
         $domains = new DisposableDomains();

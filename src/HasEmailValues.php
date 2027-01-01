@@ -15,7 +15,7 @@ trait HasEmailValues
     protected function getValidatorInstance()
     {
         $validator = parent::getValidatorInstance();
-        $this->container->make(ValidatedEmails::class)->track($validator, function (array $fields): void {
+        $this->container->make(ValidatedEmails::class)->track($validator, function (#[\SensitiveParameter] array $fields): void {
             $this->validatedEmailFields = $fields;
         });
 

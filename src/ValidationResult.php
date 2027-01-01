@@ -22,15 +22,15 @@ final readonly class ValidationResult
     public const string RECIPIENT_REJECTED = 'recipient_rejected';
 
     private function __construct(
-        private ?string $canonical,
+        #[\SensitiveParameter] private ?string $canonical,
         private ?string $reason,
         private ?RecipientStatus $recipient = null,
         private ?CatchAllStatus $catchAll = null,
-        private ?Email $email = null,
+        #[\SensitiveParameter] private ?Email $email = null,
     ) {
     }
 
-    public static function accepted(string $canonical): self
+    public static function accepted(#[\SensitiveParameter] string $canonical): self
     {
         return new self($canonical, null);
     }
@@ -41,7 +41,7 @@ final readonly class ValidationResult
     }
 
     public static function forRecipient(
-        string $canonical,
+        #[\SensitiveParameter] string $canonical,
         RecipientStatus $status,
         ?CatchAllStatus $catchAll = null,
     ): self {
@@ -51,7 +51,7 @@ final readonly class ValidationResult
     }
 
     /** @internal Attach the submitted mailbox to a successful validation. */
-    public function withEmail(Email $email): self
+    public function withEmail(#[\SensitiveParameter] Email $email): self
     {
         if ($email->canonical() !== $this->canonical) {
             throw new \LogicException('The email must match the accepted address.');

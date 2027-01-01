@@ -74,19 +74,21 @@ final readonly class EmailValidator
      *
      * @throws EmailValidationException
      */
-    public function canonicalize(string $email): string
+    public function canonicalize(#[\SensitiveParameter] string $email): string
     {
         return $this->canonicalizer->parse($email)['canonical'];
     }
 
     /** Parse a mailbox locally, without consulting disposable lists, DNS or SMTP. */
-    public function parse(string $email): Email
+    public function parse(#[\SensitiveParameter] string $email): Email
     {
         return $this->value($email, $this->canonicalize($email));
     }
 
-    private function value(string $original, string $canonical): Email
-    {
+    private function value(
+        #[\SensitiveParameter] string $original,
+        #[\SensitiveParameter] string $canonical,
+    ): Email {
         $digest = null;
         if ($this->fingerprintKey !== null) {
             try {
@@ -123,7 +125,7 @@ final readonly class EmailValidator
     }
 
     /** @param list<Check|string>|null $checks */
-    public function isValid(string $email, ?array $checks = null): bool
+    public function isValid(#[\SensitiveParameter] string $email, ?array $checks = null): bool
     {
         return $this->validate($email, $this->defaults->select($checks))->isValid();
     }
@@ -132,7 +134,7 @@ final readonly class EmailValidator
      * @param list<Check|string>|null $checks Null uses the configured defaults. An empty list checks syntax only.
      * @throws InvalidArgumentException For unknown checks or a disabled network dependency.
      */
-    public function check(string $email, ?array $checks = null): ValidationResult
+    public function check(#[\SensitiveParameter] string $email, ?array $checks = null): ValidationResult
     {
         $result = $this->validate($email, $this->defaults->select($checks));
         $canonical = $result->canonical();
@@ -140,7 +142,7 @@ final readonly class EmailValidator
         return $canonical === null ? $result : $result->withEmail($this->value($email, $canonical));
     }
 
-    private function validate(string $email, CheckSet $selected): ValidationResult
+    private function validate(#[\SensitiveParameter] string $email, CheckSet $selected): ValidationResult
     {
         try {
             $address = $this->canonicalizer->parse($email, $selected->tld, $selected->spoof);

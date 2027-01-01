@@ -201,6 +201,18 @@ final class SmtpRecipientTest extends TestCase
         self::assertSame('іван@xn--80a1acn3a.xn--j1amh', $result->canonical());
     }
 
+    public function testUtf8TagKeepsTheSubmittedSpellingOnTheWire(): void
+    {
+        $result = $this->dialogue(
+            self::READY . "250-server\r\n250 SMTPUTF8\r\n250 OK\r\n250 OK\r\n",
+            self::SECURE . "MAIL FROM:<> SMTPUTF8\r\nRCPT TO:<Jane+Тест@ukr.net>\r\nQUIT\r\n",
+            'Jane+Тест@ukr.net',
+        );
+        self::assertSame('accepted', $result->recipientStatus());
+        self::assertSame('Jane+Тест@ukr.net', $result->email()->original());
+        self::assertSame('jane+тест@ukr.net', $result->canonical());
+    }
+
     public function testUtf8RecipientKeepsCombiningMarksOnTheWire(): void
     {
         $local = "Jose\u{0301}";
@@ -254,7 +266,7 @@ final class SmtpRecipientTest extends TestCase
     private static function dns(): MailDomainChecker
     {
         return new MailDomainChecker(static fn (string $host, int $type) => match ([$host, $type]) {
-            ['googlemail.com', DNS_MX], ['xn--bcher-kva.de', DNS_MX],
+            ['googlemail.com', DNS_MX], ['xn--bcher-kva.de', DNS_MX], ['ukr.net', DNS_MX],
             ['xn--80a1acn3a.xn--j1amh', DNS_MX], ['fastmail.fm', DNS_MX] => [['target' => 'mx.example.org.', 'pri' => 0]],
             ['mx.example.org', DNS_A] => [['ip' => '1.1.1.1'], ['ip' => '1.0.0.1']],
             ['mx.example.org', DNS_AAAA] => [],
