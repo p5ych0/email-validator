@@ -16,6 +16,7 @@ final readonly class MailDomainChecker
     public const string NULL_MX = 'null_mx';
 
     private const int MAX_EXCHANGERS = 3;
+    private const int MAX_ALIASES = 8;
 
     /** @var Closure(string, int): (array|false) */
     private Closure $lookup;
@@ -24,7 +25,9 @@ final readonly class MailDomainChecker
     {
         // Absolute names prevent the system resolver from appending local search suffixes.
         $this->lookup = $lookup !== null ? $lookup(...) : static function (string $host, int $type) {
-            return @dns_get_record($host . '.', $type);
+            $records = @dns_get_record($host . '.', $type);
+            // PHP can filter CNAMEs out of an MX answer. Check before assuming implicit MX.
+            return $type === DNS_MX && $records === [] ? @dns_get_record($host . '.', DNS_CNAME) : $records;
         };
     }
 
@@ -63,12 +66,28 @@ final readonly class MailDomainChecker
             return self::INVALID;
         }
 
-        $records = ($this->lookup)($domain, DNS_MX);
-        if ($records === false) {
-            return self::TEMPORARY;
+        // RFC 5321 §5.1 applies aliases to the recipient domain, never to an explicit MX target.
+        $visited = [];
+        while (true) {
+            $visited[$domain] = true;
+            $records = ($this->lookup)($domain, DNS_MX);
+            if ($records === false) {
+                return self::TEMPORARY;
+            }
+            $mx = array_filter($records, static fn (array $record): bool => ($record['type'] ?? 'MX') === 'MX');
+            $alias = array_find($records, static fn (array $record): bool => ($record['type'] ?? null) === 'CNAME');
+            if ($mx || $alias === null) {
+                break;
+            }
+            $target = $alias['target'] ?? null;
+            $domain = is_string($target) ? self::hostname($target) : null;
+            if ($domain === null || isset($visited[$domain])) {
+                return self::INVALID;
+            }
+            if (count($visited) > self::MAX_ALIASES) {
+                return self::TEMPORARY;
+            }
         }
-
-        $mx = array_filter($records, static fn (array $record): bool => ($record['type'] ?? 'MX') === 'MX');
 
         // Only an absent MX permits an implicit exchanger (RFC 5321 §5.1).
         $targets = $mx ? [] : [$domain => 0];
@@ -104,6 +123,11 @@ final readonly class MailDomainChecker
 
                 $family = $type === DNS_A ? FILTER_FLAG_IPV4 : FILTER_FLAG_IPV6;
                 foreach ($records as $record) {
+                    // An MX must name the address owner directly (RFC 2181 §10.3).
+                    $owner = $record['host'] ?? $host;
+                    if ($mx && (!is_string($owner) || self::hostname($owner) !== $host)) {
+                        continue;
+                    }
                     $ip = $record[$field] ?? null;
                     if (!is_string($ip) || filter_var($ip, FILTER_VALIDATE_IP, $family) === false) {
                         continue;

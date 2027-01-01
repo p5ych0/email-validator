@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add the optional `lowercase_ascii_local_part` setting for account comparisons and fingerprints. It defaults to `false` and preserves the submitted address for delivery.
+- Accept UTF-8 combining marks and symbols in unquoted local parts during parsing and SMTP recipient checks. Keep byte limits and reject invisible formatting characters.
+- Resolve recipient-domain CNAMEs before using an implicit mail exchanger. Stop on cycles and bound alias lookups.
+
 ## [0.2.1](https://github.com/p5ych0/email-validator/releases/tag/v0.2.1) (2027-01-01)
 
 - Apply built-in comparison rules to 31 additional exact domains, including Outlook, iCloud, Fastmail and Yahoo. Preserve the submitted address for delivery.

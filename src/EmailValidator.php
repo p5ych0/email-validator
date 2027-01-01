@@ -44,7 +44,14 @@ final readonly class EmailValidator
             $config['fingerprint_format'],
             $config['fingerprint_length'],
         );
-        $this->canonicalizer = new Canonicalizer($config['domain_rules'], $config['protected_domains']);
+        if (!is_bool($config['lowercase_ascii_local_part'])) {
+            throw new InvalidArgumentException('Set lowercase_ascii_local_part to true or false.');
+        }
+        $this->canonicalizer = new Canonicalizer(
+            $config['domain_rules'],
+            $config['protected_domains'],
+            $config['lowercase_ascii_local_part'],
+        );
         $this->disposable = new DisposableDomains(
             $config['blocked_domains'],
             $config['allowed_domains'],

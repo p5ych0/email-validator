@@ -9,6 +9,7 @@ use P5ych0\EmailValidator\Dns\MailDomainChecker;
 use P5ych0\EmailValidator\DomainName;
 use P5ych0\EmailValidator\EmailValidator;
 use P5ych0\EmailValidator\Exception\EmailValidationException;
+use P5ych0\EmailValidator\Exception\InvalidDomain;
 use PHPUnit\Framework\TestCase;
 
 final class CanonicalizationTest extends TestCase
@@ -45,6 +46,56 @@ final class CanonicalizationTest extends TestCase
         }
     }
 
+    public function testAsciiLowercasingIsAnOptInAccountPolicy(): void
+    {
+        $config = ['fingerprint_key' => str_repeat('k', 32)];
+        $default = new EmailValidator($config);
+        $upper = 'Jane@example.org';
+        $lower = 'jane@example.org';
+        self::assertSame($upper, $default->canonicalize($upper));
+        self::assertNotSame($default->parse($upper)->fingerprint(), $default->parse($lower)->fingerprint());
+
+        $validator = new EmailValidator(['lowercase_ascii_local_part' => true] + $config);
+        $email = $validator->parse($upper);
+        self::assertSame($upper, $email->original());
+        self::assertSame($lower, $email->canonical());
+        self::assertSame($validator->fingerprint($lower), $email->fingerprint());
+        self::assertSame($email->fingerprint(), $validator->check($lower, ['syntax'])->email()->fingerprint());
+
+        $this->expectException(InvalidArgumentException::class);
+        $validator->fingerprint($upper);
+    }
+
+    public function testAsciiLowercasingPreservesDomainRulesAndDoesNotAddUnicodeMappings(): void
+    {
+        $validator = new EmailValidator([
+            'lowercase_ascii_local_part' => true,
+            'domain_rules' => ['icloud.com' => [], 'example.net' => ['lowercase']],
+        ]);
+        foreach ([
+            'J.A-B_C+Tag@EXAMPLE.ORG' => 'j.a-b_c+tag@example.org',
+            'J.A+Tag@bücher.de' => 'j.a+tag@xn--bcher-kva.de',
+            'J.A+Tag@hey.com' => 'j.a@hey.com',
+            'J.A+Tag@runbox.com' => 'j.a@runbox.com',
+            'J.A+Tag@icloud.com' => 'j.a+tag@icloud.com',
+            'J.A+Tag@googlemail.com' => 'ja@gmail.com',
+            'J.A-B_C+Tag@pm.me' => 'jabc@pm.me',
+            'Jane-Shop@yahoo.com' => 'jane-shop@yahoo.com',
+            'MÜLLER@example.org' => 'mÜller@example.org',
+            'Пошта@example.org' => 'Пошта@example.org',
+            'Пошта@example.net' => 'пошта@example.net',
+        ] as $input => $expected) {
+            self::assertSame($expected, $validator->canonicalize($input), $input);
+            self::assertSame($expected, $validator->canonicalize($expected), $expected);
+        }
+    }
+
+    public function testAsciiLowercasingRequiresABoolean(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        new EmailValidator(['lowercase_ascii_local_part' => 'false']);
+    }
+
     public function testDomainSpecificSettingsApplyOnlyToAnExactMatch(): void
     {
         $validator = new EmailValidator([
@@ -63,6 +114,48 @@ final class CanonicalizationTest extends TestCase
     {
         self::assertSame('xn--i-9bb.com', DomainName::ascii('İ.com'));
         self::assertNotSame(DomainName::ascii('faß.de'), DomainName::ascii('fass.de'));
+    }
+
+    public function testMailboxLimitsCountBytesAfterDomainConversion(): void
+    {
+        $validator = new EmailValidator();
+        // The ASCII domain is 189 bytes, including the IDNA label.
+        $domain = str_repeat('abc.', 42) . 'mail.bücher.de';
+        self::assertSame(189, strlen(DomainName::ascii($domain)));
+        foreach ([str_repeat('a', 64), str_repeat('я', 32)] as $local) {
+            $address = $local . '@' . $domain;
+            self::assertSame(254, strlen($validator->canonicalize($address)));
+            self::assertFalse($validator->isValid($local . '1@example.org', ['syntax']));
+            self::assertFalse($validator->isValid($local . '@a' . $domain, ['syntax']));
+        }
+
+        $longDomain = str_repeat(str_repeat('a', 63) . '.', 3) . str_repeat('b', 61);
+        self::assertSame(253, strlen(DomainName::ascii($longDomain)));
+        self::assertFalse($validator->isValid('x@' . $longDomain, ['syntax']));
+        self::assertTrue($validator->isValid('x@' . substr($longDomain, 1), ['syntax']));
+        $this->expectException(InvalidDomain::class);
+        DomainName::ascii($longDomain . 'c');
+    }
+
+    public function testUtf8AtomsArePreservedWithoutComposingOrStrippingMarks(): void
+    {
+        $validator = new EmailValidator(['domain_rules' => ['example.net' => ['lowercase']]]);
+        foreach (["e\u{0301}", 'é', 'नमस्ते', 'مُحَمَّد', '📫'] as $local) {
+            $address = $local . '@example.org';
+            self::assertSame($address, $validator->canonicalize($address));
+        }
+        self::assertSame("i\u{0307}sim@example.net", $validator->canonicalize('İsim@example.net'));
+    }
+
+    public function testRegistrationExcludesQuotedAndInvisibleLocalPartsEvenInSyntaxOnlyMode(): void
+    {
+        $validator = new EmailValidator();
+        foreach ([
+            '"a b"', '"user"', '"a@b"', "a\u{034F}b", "a\u{FE0F}", "a\u{2028}b", "a\xFF", "a\nb",
+            "\u{2800}", "a\u{2800}b", "\u{0301}", "a.\u{0301}", "\u{3164}",
+        ] as $local) {
+            self::assertFalse($validator->isValid($local . '@example.org', ['syntax']));
+        }
     }
 
     public function testBadRulesFailOnConfiguration(): void

@@ -67,6 +67,20 @@ final class SmtpRecipientTest extends TestCase
         self::assertSame('jane.doe@fastmail.fm', $result->canonical());
     }
 
+    public function testAsciiLowercasingNeverChangesTheSmtpRecipient(): void
+    {
+        $address = 'Jane+Tag@bücher.de';
+        $result = $this->dialogue(
+            self::REPLIES . "250 OK\r\n",
+            str_replace(self::ORIGINAL, 'Jane+Tag@xn--bcher-kva.de', self::ENVELOPE),
+            $address,
+            settings: ['lowercase_ascii_local_part' => true],
+        );
+        self::assertSame('accepted', $result->recipientStatus());
+        self::assertSame($address, $result->email()->original());
+        self::assertSame('jane+tag@xn--bcher-kva.de', $result->canonical());
+    }
+
     public function testOnlyExplicitRecipientFailureBlocksRegistration(): void
     {
         $result = $this->dialogue(self::REPLIES . "550 5.1.1 Bad destination mailbox\r\n", self::ENVELOPE);
@@ -171,6 +185,17 @@ final class SmtpRecipientTest extends TestCase
             self::READY . "250-server\r\n250 SMTPUTF8\r\n250 OK\r\n250 OK\r\n",
             self::SECURE . "MAIL FROM:<> SMTPUTF8\r\nRCPT TO:<імя@xn--bcher-kva.de>\r\nQUIT\r\n",
             $original,
+        );
+        self::assertSame('accepted', $result->recipientStatus());
+    }
+
+    public function testUtf8RecipientKeepsCombiningMarksOnTheWire(): void
+    {
+        $local = "Jose\u{0301}";
+        $result = $this->dialogue(
+            self::READY . "250-server\r\n250 SMTPUTF8\r\n250 OK\r\n250 OK\r\n",
+            self::SECURE . "MAIL FROM:<> SMTPUTF8\r\nRCPT TO:<{$local}@xn--bcher-kva.de>\r\nQUIT\r\n",
+            $local . '@bücher.de',
         );
         self::assertSame('accepted', $result->recipientStatus());
     }

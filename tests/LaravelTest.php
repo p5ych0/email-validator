@@ -183,10 +183,25 @@ final class LaravelTest extends TestCase
         self::assertSame('jane-shop@yahoo.com', $form->emailResult('backup')->canonical());
     }
 
+    public function testAsciiLowercasingKeepsFormInputAndUsesTheConfiguredKey(): void
+    {
+        [$app, $factory] = $this->bootProvider([
+            'lowercase_ascii_local_part' => true,
+            'fingerprint_key' => str_repeat('k', 32),
+        ]);
+        $form = $this->form($app, $factory, ['email' => 'Jane@example.org'], ['email' => 'safe_email:object,syntax']);
+        $form->validateResolved();
+        $email = $form->validated('email');
+        self::assertSame('Jane@example.org', $email->original());
+        self::assertSame('jane@example.org', $email->canonical());
+        self::assertSame($app->make(EmailValidator::class)->fingerprint('jane@example.org'), $email->fingerprint());
+    }
+
     public function testServiceRegistrationAndPublishedConfiguration(): void
     {
         [$app] = $this->bootProvider();
         self::assertSame('string', $app['config']->get('email-validator.return_type'));
+        self::assertFalse($app['config']->get('email-validator.lowercase_ascii_local_part'));
         self::assertNull($app['config']->get('email-validator.fingerprint_key'));
         self::assertFalse($app['config']->get('email-validator.check_smtp_catch_all'));
         self::assertSame(3600, $app['config']->get('email-validator.catch_all_cache_ttl'));

@@ -20,9 +20,7 @@ final class DomainName
         }
 
         $ascii = idn_to_ascii($domain, self::FLAGS | IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46, $info);
-        if ($ascii === false || $info['errors'] || strlen($ascii) > 253
-            || !filter_var($ascii, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)
-            || !preg_match('/\.(?:[a-z]{2,63}|xn--[a-z0-9-]+)\z/', $ascii)) {
+        if ($ascii === false || $info['errors'] || !self::isValidAscii($ascii)) {
             throw new InvalidDomain('Expected a fully qualified mail domain.');
         }
 
@@ -38,6 +36,14 @@ final class DomainName
         }
 
         return $ascii;
+    }
+
+    /** @internal Check DNS syntax without changing the spelling used for transport. */
+    public static function isValidAscii(string $domain): bool
+    {
+        return strlen($domain) <= 253
+            && filter_var($domain, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false
+            && preg_match('/\.(?:[a-z]{2,63}|xn--[a-z0-9-]+)\z/i', $domain) === 1;
     }
 
     private static function lowerLabel(string $label): string
