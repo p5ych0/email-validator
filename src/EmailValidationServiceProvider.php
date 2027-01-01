@@ -68,11 +68,11 @@ final class EmailValidationServiceProvider extends ServiceProvider
         $defaults = new WeakMap();
         $factory->extend('safe_email', function (
             $attribute,
-            $value,
+            #[\SensitiveParameter] $value,
             array $parameters,
-            Validator $validator,
+            #[\SensitiveParameter] Validator $validator,
         ) use ($defaults): bool {
-            $valid = is_string($value) && $this->app->make(ValidatedEmails::class)->validate(
+            $result = $this->app->make(ValidatedEmails::class)->validate(
                 $validator,
                 $attribute,
                 $value,
@@ -81,7 +81,7 @@ final class EmailValidationServiceProvider extends ServiceProvider
                 $this->app['config']->get('email-validator.return_type', 'string'),
             );
 
-            if ($valid) {
+            if ($result->isValid()) {
                 return true;
             }
 
@@ -95,7 +95,20 @@ final class EmailValidationServiceProvider extends ServiceProvider
                 $validator->fallbackMessages['safe_email'] = $defaults[$validator];
             }
 
-            return false;
+            // A false return would make Laravel add the failure again without the reason.
+            $validator->addFailure($attribute, 'SafeEmail', [...$parameters, 'reason' => $result->reason()]);
+
+            return true;
+        });
+
+        $factory->replacer('safe_email', static function (
+            #[\SensitiveParameter] string $message,
+            $attribute,
+            $rule,
+            array $parameters,
+            #[\SensitiveParameter] Validator $validator,
+        ): string {
+            return str_replace(':reason', $parameters['reason'] ?? ':reason', $message);
         });
     }
 }

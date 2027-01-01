@@ -65,8 +65,11 @@ final readonly class Canonicalizer
     }
 
     /** @return array{domain: string, original: string, canonical: string} */
-    public function parse(string $email, bool $checkTld = false, bool $checkSpoof = true): array
-    {
+    public function parse(
+        #[\SensitiveParameter] string $email,
+        bool $checkTld = false,
+        bool $checkSpoof = true,
+    ): array {
         if (strlen($email) > 64 + 1 + DomainName::MAX_INPUT_BYTES || substr_count($email, '@') !== 1 || str_contains($email, '"')) {
             throw new InvalidAddress('Expected a single unquoted mailbox.');
         }
@@ -95,16 +98,14 @@ final readonly class Canonicalizer
         ];
     }
 
-    private function normalizeLocal(string $local, string $domain, bool $checkSpoof): string
+    private function normalizeLocal(#[\SensitiveParameter] string $local, string $domain, bool $checkSpoof): string
     {
         $rules = $this->rules[$domain] ?? [];
-        $stripPlus = in_array('strip_plus', $rules, true);
-        $parts = $stripPlus ? explode('+', $local) : [$local];
         if ($checkSpoof) {
-            $this->guard->verify($parts, $domain);
+            $this->guard->verify([$local], $domain);
         }
-        if ($stripPlus) {
-            $local = $parts[0];
+        if (in_array('strip_plus', $rules, true)) {
+            $local = explode('+', $local, 2)[0];
             if ($local === '' || str_ends_with($local, '.')) {
                 throw new InvalidAddress('Invalid mailbox before plus tag.');
             }
@@ -120,7 +121,7 @@ final readonly class Canonicalizer
         return $this->localPartCase->apply($local, in_array('lowercase', $rules, true));
     }
 
-    private static function validateMailbox(string $local, string $domain): void
+    private static function validateMailbox(#[\SensitiveParameter] string $local, string $domain): void
     {
         if (!MailboxSyntax::isValid($local . '@' . $domain)) {
             throw new InvalidAddress('Invalid mailbox syntax or length.');

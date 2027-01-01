@@ -19,16 +19,16 @@ final class ValidatedEmails
         $this->fields = new WeakMap();
     }
 
-    public function track(Validator $validator, callable $onValidated): void
+    public function track(#[\SensitiveParameter] Validator $validator, callable $onValidated): void
     {
         if (isset($this->fields[$validator])) {
             return;
         }
         $this->fields[$validator] = [];
-        $validator->after(function (Validator $validator) use ($onValidated): void {
+        $validator->after(function (#[\SensitiveParameter] Validator $validator) use ($onValidated): void {
             $fields = $this->fields[$validator];
             $this->fields[$validator] = [];
-            if ($validator->errors()->isNotEmpty() || $fields === []) {
+            if ($fields === []) {
                 $onValidated([]);
 
                 return;
@@ -39,31 +39,39 @@ final class ValidatedEmails
             $names = method_exists($validator, 'getRulesWithoutPlaceholders')
                 ? $validator->getRulesWithoutPlaceholders()
                 : $rules;
-            $data = $validator->validated();
-            $accepted = [];
+            $failed = $validator->errors()->isNotEmpty();
+            $data = $failed ? [] : $validator->validated();
+            $results = [];
             foreach (array_combine(array_keys($rules), array_keys($names)) as $attribute => $name) {
                 if (!isset($fields[$attribute])) {
                     continue;
                 }
                 [$result, $object] = $fields[$attribute];
+                if ($failed) {
+                    // Failed requests expose rejected results only, never typed values.
+                    if (!$result->isValid()) {
+                        $results[$name] = [$result, false, []];
+                    }
+                    continue;
+                }
                 $path = str_replace('\.', '.', preg_split('/(?<!\\\\)\./', (string) $name));
                 if ($result->email() !== null && data_get($data, $path) === $result->email()->original()) {
-                    $accepted[$name] = [$result, $object, $path];
+                    $results[$name] = [$result, $object, $path];
                 }
             }
 
-            $onValidated($accepted);
+            $onValidated($results);
         });
     }
 
     public function validate(
-        Validator $validator,
+        #[\SensitiveParameter] Validator $validator,
         string|int $attribute,
-        string $value,
+        #[\SensitiveParameter] mixed $value,
         array $parameters,
         EmailValidator $service,
         mixed $defaultType,
-    ): bool {
+    ): ValidationResult {
         $type = null;
         $checks = [];
         foreach ($parameters as $parameter) {
@@ -88,13 +96,18 @@ final class ValidatedEmails
 
         // A type modifier alone must preserve every configured check.
         $checks = $checks === [] ? null : $checks;
-        if (!isset($this->fields[$validator])) {
-            return $service->isValid($value, $checks);
+        $result = is_string($value)
+            ? $service->check($value, $checks)
+            : ValidationResult::rejected(ValidationResult::INVALID_ADDRESS);
+
+        if (isset($this->fields[$validator])) {
+            // Multiple safe_email rules can target one field. Keep Laravel's last failure.
+            $previous = $this->fields[$validator][$attribute][0] ?? null;
+            if (!$result->isValid() || $previous?->reason() === null) {
+                $this->fields[$validator][$attribute] = [$result, $type === 'object'];
+            }
         }
 
-        $result = $service->check($value, $checks);
-        $this->fields[$validator][$attribute] = [$result, $type === 'object'];
-
-        return $result->isValid();
+        return $result;
     }
 }

@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Facade;
 use P5ych0\EmailValidator\Email;
 use P5ych0\EmailValidator\EmailValidator;
 use P5ych0\EmailValidator\ValidationResult;
+use RuntimeException;
 
 /**
  * @method static ValidationResult check(string $email, ?array $checks = null)
@@ -23,5 +24,16 @@ final class Validator extends Facade
     protected static function getFacadeAccessor(): string
     {
         return EmailValidator::class;
+    }
+
+    // Calling the parent dispatcher would expose the original argument array in its own frame.
+    public static function __callStatic($method, #[\SensitiveParameter] $args)
+    {
+        $instance = static::getFacadeRoot();
+        if (!$instance) {
+            throw new RuntimeException('A facade root has not been set.');
+        }
+
+        return $instance->$method(...$args);
     }
 }

@@ -69,9 +69,115 @@ final class LaravelTest extends TestCase
         $rules = ['contact' => 'required|safe_email:syntax'];
         $invalid = $factory->make($data, $rules, [], ['contact' => 'billing email']);
         self::assertSame('The billing email field must be a valid email address.', $invalid->errors()->first('contact'));
+        self::assertSame('invalid_address', $invalid->failed()['contact']['SafeEmail']['reason']);
 
         $custom = $factory->make($data, $rules, ['contact.safe_email' => 'Please check your email address.']);
         self::assertSame('Please check your email address.', $custom->errors()->first('contact'));
+    }
+
+    public function testFailedRuleKeepsPerFieldReasonsAndSupportsExplicitReasonMessages(): void
+    {
+        [$app, $factory] = $this->bootProvider(['blocked_domains' => ['blocked.org']]);
+        $app['translator']->setLocale('uk');
+        $validator = $factory->make([
+            'contacts' => [
+                ['email' => 'me@blocked.org'],
+                ['email' => 'invalid'],
+                ['email' => 'me@example.org'],
+                ['email' => null],
+                ['email' => ['invalid']],
+            ],
+        ], [
+            'contacts.*.email' => 'nullable|safe_email:object,tld,disposable',
+        ], [
+            'contacts.*.email.safe_email' => ':reason',
+        ]);
+
+        self::assertTrue($validator->fails());
+        self::assertSame([
+            'contacts.0.email' => ['disposable'],
+            'contacts.1.email' => ['invalid_address'],
+            'contacts.4.email' => ['invalid_address'],
+        ], $validator->errors()->toArray());
+        self::assertSame(
+            ['object', 'tld', 'disposable', 'reason' => ValidationResult::DISPOSABLE],
+            $validator->failed()['contacts.0.email']['SafeEmail'],
+        );
+
+        $validator->setData(['contacts' => [['email' => null], ['email' => 'ok@example.org']]]);
+        self::assertTrue($validator->passes());
+        self::assertSame([], $validator->failed());
+    }
+
+    public function testFailuresRespectBailStopOnFirstFailureAndMessageOverrides(): void
+    {
+        [, $factory] = $this->bootProvider();
+        $validator = $factory->make([
+            'primary' => 'bad', 'backup' => 'bad',
+        ], [
+            'primary' => 'bail|safe_email:syntax|min:10', 'backup' => 'safe_email',
+        ], [
+            'primary.safe_email' => 'Rejected :attribute (:reason).',
+        ])->stopOnFirstFailure();
+
+        self::assertTrue($validator->fails());
+        self::assertSame(['primary' => ['Rejected primary (invalid_address).']], $validator->errors()->toArray());
+        self::assertSame(['primary' => ['SafeEmail' => ['syntax', 'reason' => 'invalid_address']]], $validator->failed());
+    }
+
+    public function testFormRetainsRejectedResultsWithoutProjectingValuesOrRepeatingDns(): void
+    {
+        [$app, $factory] = $this->bootProvider();
+        $queries = 0;
+        $app->instance(MailDomainChecker::class, new MailDomainChecker(static function () use (&$queries) {
+            ++$queries;
+
+            return false;
+        }));
+        $form = $this->form($app, $factory, [
+            'email' => 'ok@example.org', 'contacts' => [['email' => 'dns@example.org']],
+            'backup' => 'bad', 'invalid' => 42,
+        ], [
+            'email' => 'safe_email:object,syntax', 'contacts.*.email' => 'safe_email:object,dns',
+            'backup' => 'safe_email', 'invalid' => 'safe_email:object',
+        ]);
+
+        try {
+            $form->validateResolved();
+            self::fail('Expected safe_email failures.');
+        } catch (ValidationException $e) {
+            self::assertSame('dns_temporary', $e->validator->failed()['contacts.0.email']['SafeEmail']['reason']);
+        }
+        $result = $form->emailResult('contacts.0.email');
+        self::assertSame(ValidationResult::DNS_TEMPORARY, $result->reason());
+        self::assertTrue($result->isRetryable());
+        self::assertNull($result->email());
+        self::assertSame(ValidationResult::INVALID_ADDRESS, $form->emailResult('backup')->reason());
+        self::assertSame(ValidationResult::INVALID_ADDRESS, $form->emailResult('invalid')->reason());
+        self::assertSame(42, $form->invalid);
+        self::assertSame('ok@example.org', $form->email);
+        self::assertNull($form->emailResult('email'));
+        self::assertSame(1, $queries);
+    }
+
+    public function testLaterPassingRuleCannotHideAnEarlierFailureAndRevalidationClearsIt(): void
+    {
+        [$app, $factory] = $this->bootProvider(['blocked_domains' => ['blocked.org']]);
+        $form = $this->form($app, $factory, ['email' => 'a@blocked.org'], [
+            'email' => 'safe_email:disposable|safe_email:syntax',
+        ]);
+        try {
+            $form->validateResolved();
+            self::fail('Expected the disposable check to reject the address.');
+        } catch (ValidationException $e) {
+            self::assertSame('disposable', $e->validator->failed()['email']['SafeEmail']['reason']);
+            self::assertSame('disposable', $form->emailResult('email')?->reason());
+            $e->validator->setData(['email' => 'ok@example.org']);
+        }
+
+        $form->validateResolved();
+        self::assertTrue($form->emailResult('email')->isValid());
+        self::assertSame('ok@example.org', $form->validated('email'));
     }
 
     public function testRuleUsesTheLocaleAtValidationTimeAndRespectsTheFallback(): void

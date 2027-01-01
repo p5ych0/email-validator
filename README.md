@@ -7,10 +7,12 @@
 [`p5ych0/email-validator`](https://packagist.org/packages/p5ych0/email-validator) validates signup addresses in Laravel and standalone PHP. **Keep the original address for delivery** and use a separate, provider-specific key to spot repeat signups.
 
 ```bash
-composer require "p5ych0/email-validator:^0.2.3"
+composer require "p5ych0/email-validator:^0.2.4"
 ```
 
-**Upgrading to 0.2.3?** The default comparison mode is now `unicode`. [Check stored keys and fingerprints](#upgrading-to-023) before switching.
+**New in 0.2.4**. Read [failure codes from the Laravel rule](#read-the-reason-from-safe_email), catch [ASCII lookalikes](#lookalikes-and-multilingual-tags) and `tempmail.com`, accept multilingual tags and [redact addresses in exception traces](#exception-traces).
+
+**Upgrading from before 0.2.3?** The default comparison mode is now `unicode`. [Check stored keys and fingerprints](#upgrading-to-023) before switching.
 
 ## Four addresses, three comparison keys
 
@@ -84,10 +86,12 @@ $result->reason();     // null
 Requires PHP 8.4 or later in the 8.x series and the `intl`, `mbstring`, `filter` and `hash` extensions. Supports Laravel 12 and 13. Enable `openssl` for SMTP with STARTTLS.
 
 ```bash
-composer require "p5ych0/email-validator:^0.2.3"
+composer require "p5ych0/email-validator:^0.2.4"
 ```
 
-Upgrading from 0.1.x requires updating the Composer constraint. If your constraint already allows 0.2.3, review the [upgrade steps](#upgrading-to-023) and use `composer update p5ych0/email-validator`.
+If your constraint allows 0.2.4, run `composer update p5ych0/email-validator`. Otherwise use the `require` command above. When upgrading from a version before 0.2.3, review the [Unicode migration steps](#upgrading-to-023) first.
+
+Version 0.2.4 keeps the 0.2.3 comparison rules. Review existing addresses against the stricter spoof checks before deployment. Local parsing, fingerprinting and Eloquent casts can reject newly flagged lookalikes. The disposable-domain policy applies only when the disposable check runs.
 
 To install the tagged release directly from GitHub, register the repository before running the command above.
 
@@ -134,7 +138,28 @@ $original = $data['email'];
 $canonical = app(EmailValidator::class)->canonicalize($original);
 ```
 
-When temporary network failures need a separate response, use `check()` once and skip `safe_email` for that request. Both call the same validation pipeline. Calling both repeats the network checks.
+### Read the reason from safe_email
+
+Read the [failure code](#validation-order-and-failure-reasons) from the same Laravel validator that ran the rule. For a `ValidationException`, use `$e->validator`. This avoids a second DNS lookup or SMTP probe.
+
+```php
+use Illuminate\Support\Facades\Validator;
+
+$validator = Validator::make(
+    ['email' => 'jane@tempmail.com'],
+    ['email' => 'bail|required|string|safe_email:tld,spoof,disposable'],
+);
+
+if ($validator->fails()) {
+    $reason = $validator->failed()['email']['SafeEmail']['reason'] ?? null; // disposable
+}
+```
+
+Use the concrete field name for arrays, such as `contacts.0.email`. A missing reason means `safe_email` did not reject that field. For example, `required` might have failed first. Laravel keeps the positional rule parameters and adds the named `reason` entry on failure.
+
+The default [localized message](#localized-validation-messages) stays generic. To send a machine-readable code to a trusted client, pass `['email.safe_email' => ':reason']` as the third argument to `Validator::make()`.
+
+For applications using `check()` directly, the result also indicates whether the failure is temporary. Choose one validation path per request.
 
 ```php
 use Illuminate\Validation\ValidationException;
@@ -198,7 +223,7 @@ $result->catchAllStatus();
 - `safe_email:object` and `safe_email:string` keep the configured checks. Adding check names replaces the check list for that field. Use only one type modifier.
 - Plain `safe_email` uses `'return_type' => 'string'`. Change it to `'object'` in the package configuration to switch the default for requests using this trait. An explicit field type wins.
 - A nested value is available through `$request->validated('contacts.0.email')`. Read its status with `$request->emailResult('contacts.0.email')`. Missing, excluded and skipped nullable fields have no result.
-- `emailResult()` also works for string fields. It reuses the original check without a second DNS or SMTP request.
+- `emailResult()` also works for string fields. In `failedValidation()`, use `$this->emailResult('email')?->reason()` to read a rejection without another network request. A failed request exposes only rejected results. It never projects accepted fields as objects.
 - The trait projects values after successful validation. Laravel rules see the submitted strings. `input()`, `all()`, ordinary `$request->validate()` and `Validator::make()` keep their native data types. String and JSON conversion of an `Email` return only the submitted address.
 
 ### Standalone PHP and local parsing
@@ -214,6 +239,10 @@ $local = $validator->parse('Jane.Doe+promo@googlemail.com');
 ```
 
 Use `parse()` for local syntax, spoof checks and canonicalization. Invalid input raises `EmailValidationException`. Parsing skips TLD, disposable, DNS and SMTP checks. Use `check()` to apply a registration policy. An `Email` alone provides no evidence of mailbox ownership.
+
+### Exception traces
+
+The package marks address, local-part and key arguments with PHP's [`SensitiveParameter`](https://www.php.net/manual/en/class.sensitiveparameter.php) to redact them in package stack frames. Domain names can still appear. Application code, other libraries and explicit request logs can expose the original address. Keep [`zend.exception_ignore_args`](https://www.php.net/manual/en/ini.core.php#ini.zend.exception-ignore-args) enabled in production and avoid logging submitted addresses or complete validation payloads.
 
 ### Configure the fingerprint key
 
@@ -284,12 +313,12 @@ Edit `lang/vendor/email-validator/{locale}/validation.php`. To add another langu
 
 ### Translate a failure reason
 
-The rule shows a general message to avoid disclosing mailbox details. For a more specific explanation, translate the stable code from `check()` in your application.
+For a more specific explanation, translate the stable code from [`safe_email`](#read-the-reason-from-safe_email) or the result of a direct `check()` call.
 
 ```php
-$result = $validator->check($email);
-if (!$result->isValid()) {
-    $message = __('email-validator::validation.reasons.' . $result->reason());
+$reason = $result->reason(); // From an existing check() result
+if ($reason !== null) {
+    $message = __('email-validator::validation.reasons.' . $reason);
 }
 ```
 
@@ -300,7 +329,8 @@ use Composer\InstalledVersions;
 
 $path = InstalledVersions::getInstallPath('p5ych0/email-validator');
 $catalog = require $path . '/lang/uk/validation.php';
-$message = $result->isValid() ? null : $catalog['reasons'][$result->reason()];
+$reason = $result->reason();
+$message = $reason === null ? null : $catalog['reasons'][$reason];
 ```
 
 Reason codes, SMTP statuses and developer exceptions do not change with the locale.
@@ -489,6 +519,16 @@ Selected checks run in the order below, regardless of the order in the list. Val
 
 Only `dns_temporary` and `smtp_unavailable` set `isRetryable()` to `true`.
 
+### Lookalikes and multilingual tags
+
+With `spoof` enabled, ICU checks each decoded domain label separately, including subdomains. Mixing Latin and Cyrillic within one label, as in `gmaіІ.com` (Cyrillic `і` and `І`) or `оutloоk.com` (two Cyrillic `о` letters), returns `suspicious` before DNS. The same applies to `xn--gma-lhda.com` and `xn--utlok-iyee.com`. This check also covers domains outside the protected list. Different labels can use different scripts, as in `пошта.com` and `mail.пошта.укр`.
+
+The spoof check compares protected domain names and their subdomains after IDNA conversion. It also checks ASCII lookalikes in the groups `i/l/1` and `o/0`. For example, `gmaiI.com` (capital I) becomes `gmaii.com` and both spellings fail with `suspicious`, as does `0utlook.com`. These comparisons never rewrite the destination or the canonical key.
+
+Built-in names take priority over additions to `protected_domains`. If two protected names of the same depth look alike, the first one takes priority. Adding `gmaii.com` cannot block `gmail.com` or exempt `gmaii.com` from checks.
+
+The name and each `+` tag can use different scripts. For example, `jane+тест@ukr.net` passes local checks and retains its tag. ICU still checks for suspicious script mixing within each part, mixed number systems and invisible marks. Only a [provider rule](#canonical-addresses) can strip a tag from the key.
+
 ### Mailbox syntax and size limits
 
 The signup rule accepts one unquoted mailbox with a fully qualified DNS name. [RFC 5321 §4.1.2](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.1.2) permits quoted local parts such as `"a b"@example.org` and recommends avoiding mailboxes that require quoting. This package deliberately rejects them, along with display names, comments, whitespace and IP literals.
@@ -617,7 +657,7 @@ Local allow and block entries apply to subdomains. The most specific local entry
 
 ## Data updates and tests
 
-[arubacao/tld-checker](https://packagist.org/packages/arubacao/tld-checker) supplies TLD data. [elliotjreed/disposable-emails-filter](https://packagist.org/packages/elliotjreed/disposable-emails-filter) supplies disposable domains. Both lists are local. Update them through Composer in the application, review the lockfile and restart long-running workers after deployment.
+[arubacao/tld-checker](https://packagist.org/packages/arubacao/tld-checker) supplies TLD data. [elliotjreed/disposable-emails-filter](https://packagist.org/packages/elliotjreed/disposable-emails-filter) supplies disposable domains. The package also includes `tempmail.com` and its subdomains, which are missing from version 7.0.75 of the list. [Local overrides](#local-overrides) take priority. Both lists are local. Update them through Composer in the application, review the lockfile and restart long-running workers after deployment.
 
 ```bash
 composer update arubacao/tld-checker elliotjreed/disposable-emails-filter

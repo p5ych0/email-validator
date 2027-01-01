@@ -33,8 +33,12 @@ trait WritesEmail
     }
 
     /** @return array<string, string|null>|string|null */
-    public function set(Model $model, string $key, mixed $value, array $attributes): array|string|null
-    {
+    public function set(
+        #[\SensitiveParameter] Model $model,
+        string $key,
+        #[\SensitiveParameter] mixed $value,
+        #[\SensitiveParameter] array $attributes,
+    ): array|string|null {
         $email = $this->parseEmail($value);
 
         if ($this->mode === 'original') {
@@ -53,7 +57,7 @@ trait WritesEmail
         ];
     }
 
-    private function parseEmail(mixed $value): ?Email
+    private function parseEmail(#[\SensitiveParameter] mixed $value): ?Email
     {
         if ($value === null) {
             return null;

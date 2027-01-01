@@ -34,7 +34,7 @@ enum LocalPartCase: string
         return self::Unicode;
     }
 
-    public function apply(string $local, bool $providerLowercase): string
+    public function apply(#[\SensitiveParameter] string $local, bool $providerLowercase): string
     {
         if ($this === self::Unicode) {
             if (!preg_match('/[^\x00-\x7f]/', $local)) {

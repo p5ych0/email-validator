@@ -42,7 +42,8 @@ final class DisposableDomains
 
         // The dependency's email parser rejects SMTPUTF8. Index its public list once
         // and pass only the already validated, IDNA-normalized domain.
-        self::$domains ??= array_fill_keys(DisposableEmail::getDomainList(), true);
+        // The upstream list in 7.0.75 omits tempmail.com. Keep application overrides above it.
+        self::$domains ??= array_fill_keys([...DisposableEmail::getDomainList(), 'tempmail.com'], true);
 
         return array_any($candidates, static fn (string $domain): bool => isset(self::$domains[$domain]));
     }
