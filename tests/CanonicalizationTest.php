@@ -23,9 +23,9 @@ final class CanonicalizationTest extends TestCase
             'Jane.Doe+news+more@GMAIL.COM' => 'janedoe@gmail.com',
             'J.A.N.E.D.O.E@GoogleMail.com' => 'janedoe@gmail.com',
             'X+tag@gmail.com' => 'x@gmail.com',
-            'Jane.Doe+news@EXAMPLE.ORG' => 'Jane.Doe+news@example.org',
-            'Jane.Doe+news@sub.gmail.com' => 'Jane.Doe+news@sub.gmail.com',
-            'Jane.Doe+news@gmail.com.example.org' => 'Jane.Doe+news@gmail.com.example.org',
+            'Jane.Doe+news@EXAMPLE.ORG' => 'jane.doe+news@example.org',
+            'Jane.Doe+news@sub.gmail.com' => 'jane.doe+news@sub.gmail.com',
+            'Jane.Doe+news@gmail.com.example.org' => 'jane.doe+news@gmail.com.example.org',
             'a+b+c@proton.me' => 'a@proton.me',
             'a.b+news@protonmail.com' => 'ab@protonmail.com',
             'A_b-C.d+news@proton.me' => 'abcd@proton.me',
@@ -46,16 +46,16 @@ final class CanonicalizationTest extends TestCase
         }
     }
 
-    public function testAsciiLowercasingIsAnOptInAccountPolicy(): void
+    public function testAsciiLowercasingCombinesKeysThatProviderModeKeepsSeparate(): void
     {
         $config = ['fingerprint_key' => str_repeat('k', 32)];
-        $default = new EmailValidator($config);
+        $provider = new EmailValidator(['local_part_case' => 'provider'] + $config);
         $upper = 'Jane@example.org';
         $lower = 'jane@example.org';
-        self::assertSame($upper, $default->canonicalize($upper));
-        self::assertNotSame($default->parse($upper)->fingerprint(), $default->parse($lower)->fingerprint());
+        self::assertSame($upper, $provider->canonicalize($upper));
+        self::assertNotSame($provider->parse($upper)->fingerprint(), $provider->parse($lower)->fingerprint());
 
-        $validator = new EmailValidator(['lowercase_ascii_local_part' => true] + $config);
+        $validator = new EmailValidator(['local_part_case' => 'ascii'] + $config);
         $email = $validator->parse($upper);
         self::assertSame($upper, $email->original());
         self::assertSame($lower, $email->canonical());
@@ -69,7 +69,7 @@ final class CanonicalizationTest extends TestCase
     public function testAsciiLowercasingPreservesDomainRulesAndDoesNotAddUnicodeMappings(): void
     {
         $validator = new EmailValidator([
-            'lowercase_ascii_local_part' => true,
+            'local_part_case' => 'ascii',
             'domain_rules' => ['icloud.com' => [], 'example.net' => ['lowercase']],
         ]);
         foreach ([
@@ -99,6 +99,7 @@ final class CanonicalizationTest extends TestCase
     public function testDomainSpecificSettingsApplyOnlyToAnExactMatch(): void
     {
         $validator = new EmailValidator([
+            'local_part_case' => 'provider',
             'domain_rules' => [
                 'EXAMPLE.org' => ['strip_plus', 'lowercase'],
                 'пошта.ua' => ['ignore_dots'],
@@ -137,9 +138,12 @@ final class CanonicalizationTest extends TestCase
         DomainName::ascii($longDomain . 'c');
     }
 
-    public function testUtf8AtomsArePreservedWithoutComposingOrStrippingMarks(): void
+    public function testProviderModePreservesUtf8AtomsWithoutComposingOrStrippingMarks(): void
     {
-        $validator = new EmailValidator(['domain_rules' => ['example.net' => ['lowercase']]]);
+        $validator = new EmailValidator([
+            'local_part_case' => 'provider',
+            'domain_rules' => ['example.net' => ['lowercase']],
+        ]);
         foreach (["e\u{0301}", 'é', 'नमस्ते', 'مُحَمَّد', '📫'] as $local) {
             $address = $local . '@example.org';
             self::assertSame($address, $validator->canonicalize($address));

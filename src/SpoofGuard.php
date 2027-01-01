@@ -25,14 +25,19 @@ final readonly class SpoofGuard
         $this->protected = $domains;
     }
 
+    public function verifyPart(string $part): void
+    {
+        if ($this->checker->isSuspicious($part)) {
+            throw new SuspiciousAddress('Suspicious characters in the address.');
+        }
+    }
+
     public function verify(array $localParts, string $ascii): void
     {
         $labels = explode('.', DomainName::unicode($ascii));
         // A Cyrillic name with a Latin TLD is legitimate. Check each label separately.
         foreach (array_merge($localParts, $labels) as $part) {
-            if ($this->checker->isSuspicious($part)) {
-                throw new SuspiciousAddress('Suspicious characters in the address.');
-            }
+            $this->verifyPart($part);
         }
 
         foreach ($this->protected as $domain => $name) {

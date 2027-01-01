@@ -35,7 +35,7 @@ final readonly class Canonicalizer
     public function __construct(
         array $domainRules,
         array $protectedDomains,
-        private bool $lowercaseAsciiLocalPart = false,
+        private LocalPartCase $localPartCase = LocalPartCase::Unicode,
     ) {
         $options = ['strip_plus', 'lowercase', ...array_keys(self::SEPARATORS)];
         $policies = array_fill_keys(self::GMAIL_DOMAINS, [...self::TAGGED, 'ignore_dots'])
@@ -82,6 +82,9 @@ final readonly class Canonicalizer
         $canonicalLocal = $this->normalizeLocal($local, $domain, $checkSpoof);
         if ($canonicalLocal !== $local || $canonicalDomain !== $domain) {
             self::validateMailbox($canonicalLocal, $canonicalDomain);
+            if ($checkSpoof && $this->localPartCase === LocalPartCase::Unicode && $canonicalLocal !== $local) {
+                $this->guard->verifyPart($canonicalLocal);
+            }
         }
 
         return [
@@ -114,11 +117,7 @@ final readonly class Canonicalizer
                 $local = str_replace($separator, '', $local);
             }
         }
-        if (in_array('lowercase', $rules, true)) {
-            return mb_strtolower($local, 'UTF-8');
-        }
-
-        return $this->lowercaseAsciiLocalPart ? strtolower($local) : $local;
+        return $this->localPartCase->apply($local, in_array('lowercase', $rules, true));
     }
 
     private static function validateMailbox(string $local, string $domain): void

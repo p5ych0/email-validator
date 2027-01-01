@@ -104,9 +104,9 @@ final class FingerprintTest extends TestCase
         }
     }
 
-    public function testFingerprintPreservesCanonicalCaseAndIdnEncoding(): void
+    public function testProviderModeFingerprintPreservesCanonicalCaseAndIdnEncoding(): void
     {
-        $validator = new EmailValidator();
+        $validator = new EmailValidator(['local_part_case' => 'provider']);
         $key = random_bytes(32);
         $canonical = $validator->canonicalize('Jane.Doe+news@bücher.de');
         self::assertSame('Jane.Doe+news@xn--bcher-kva.de', $canonical);

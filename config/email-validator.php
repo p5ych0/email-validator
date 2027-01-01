@@ -41,9 +41,10 @@ return [
     // Extra names checked by ICU for visually similar spellings.
     'protected_domains' => [],
 
-    // Lowercase A-Z in comparison keys for every domain, including custom overrides.
-    // This affects fingerprints but never changes the original address or SMTP recipient.
-    'lowercase_ascii_local_part' => false,
+    // Comparison keys only. Choose 'unicode' (full case folding and NFC), 'ascii' (A-Z
+    // in addition to provider rules), or 'provider' (domain rules only). Preserve the
+    // submitted local part for delivery. Review stored keys and fingerprints before switching.
+    'local_part_case' => 'unicode',
 
     // Each entry replaces the built-in rules for one exact domain. Use [] to remove its rules.
     // Subdomains and custom domains hosted by the same provider need their own entries.

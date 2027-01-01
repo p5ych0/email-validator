@@ -24,7 +24,7 @@ final class PublicMailboxTest extends TestCase
         }
 
         foreach (['hey.com', 'runbox.com'] as $domain) {
-            yield $domain => ['A.B+shop@' . $domain, 'A.B@' . $domain];
+            yield $domain => ['A.B+shop@' . $domain, 'a.b@' . $domain];
         }
 
         foreach ([
@@ -63,7 +63,7 @@ final class PublicMailboxTest extends TestCase
             'name.fastmail.com', 'fastmail.example.org', 'sub.proton.me', 'tuta.com', 'example.org',
         ] as $domain) {
             $address = 'Jo.A-b_c+shop@' . $domain;
-            self::assertSame($address, $validator->canonicalize($address));
+            self::assertSame(strtolower($address), $validator->canonicalize($address));
         }
     }
 
@@ -81,7 +81,7 @@ final class PublicMailboxTest extends TestCase
 
     public function testEmptyAndCustomOverridesReplaceOnlyTheSelectedDomain(): void
     {
-        $validator = new EmailValidator(['domain_rules' => [
+        $validator = new EmailValidator(['local_part_case' => 'provider', 'domain_rules' => [
             'ICLOUD.COM' => [],
             'outlook.com' => ['lowercase'],
             'fastmail.com' => ['strip_plus'],

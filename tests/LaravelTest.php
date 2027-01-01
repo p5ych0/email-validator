@@ -152,6 +152,7 @@ final class LaravelTest extends TestCase
     public function testLaravelConfigurationExtendsCanonicalizationByExactDomain(): void
     {
         [$app] = $this->bootProvider([
+            'local_part_case' => 'provider',
             'domain_rules' => [
                 'example.org' => ['lowercase', 'strip_plus'],
                 'mail.example.net' => ['ignore_dots', 'ignore_dashes', 'ignore_underscores'],
@@ -183,25 +184,37 @@ final class LaravelTest extends TestCase
         self::assertSame('jane-shop@yahoo.com', $form->emailResult('backup')->canonical());
     }
 
-    public function testAsciiLowercasingKeepsFormInputAndUsesTheConfiguredKey(): void
+    public function testLegacyConfigSurvivesLaravelDefaultMerging(): void
+    {
+        foreach ([['provider', false, 'MÜLLER'], ['ascii', true, 'mÜller']] as [$mode, $legacy, $expected]) {
+            [$app] = $this->bootProvider(['lowercase_ascii_local_part' => $legacy]);
+            self::assertSame($mode, $app['config']->get('email-validator.local_part_case'));
+            $validator = $app->make(EmailValidator::class);
+            self::assertSame($expected . '@example.org', $validator->canonicalize('MÜLLER@example.org'));
+        }
+    }
+
+    public function testUnicodeKeepsFormInputAndUsesTheConfiguredKey(): void
     {
         [$app, $factory] = $this->bootProvider([
-            'lowercase_ascii_local_part' => true,
+            'lowercase_ascii_local_part' => false,
+            'local_part_case' => 'unicode',
             'fingerprint_key' => str_repeat('k', 32),
         ]);
-        $form = $this->form($app, $factory, ['email' => 'Jane@example.org'], ['email' => 'safe_email:object,syntax']);
+        $form = $this->form($app, $factory, ['email' => 'Іван@example.org'], ['email' => 'safe_email:object,syntax']);
         $form->validateResolved();
         $email = $form->validated('email');
-        self::assertSame('Jane@example.org', $email->original());
-        self::assertSame('jane@example.org', $email->canonical());
-        self::assertSame($app->make(EmailValidator::class)->fingerprint('jane@example.org'), $email->fingerprint());
+        self::assertSame('Іван@example.org', $email->original());
+        self::assertSame('іван@example.org', $email->canonical());
+        self::assertSame($app->make(EmailValidator::class)->fingerprint('іван@example.org'), $email->fingerprint());
     }
 
     public function testServiceRegistrationAndPublishedConfiguration(): void
     {
         [$app] = $this->bootProvider();
         self::assertSame('string', $app['config']->get('email-validator.return_type'));
-        self::assertFalse($app['config']->get('email-validator.lowercase_ascii_local_part'));
+        self::assertSame('unicode', $app['config']->get('email-validator.local_part_case'));
+        self::assertFalse($app['config']->has('email-validator.lowercase_ascii_local_part'));
         self::assertNull($app['config']->get('email-validator.fingerprint_key'));
         self::assertFalse($app['config']->get('email-validator.check_smtp_catch_all'));
         self::assertSame(3600, $app['config']->get('email-validator.catch_all_cache_ttl'));

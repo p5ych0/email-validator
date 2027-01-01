@@ -49,7 +49,7 @@ final class EmailTest extends TestCase
         $email = $result->email();
         self::assertInstanceOf(Email::class, $email);
         self::assertSame($original, $email->original());
-        self::assertSame('Jane.Doe+news@xn--bcher-kva.de', $email->canonical());
+        self::assertSame('jane.doe+news@xn--bcher-kva.de', $email->canonical());
         self::assertSame($result->canonical(), $email->canonical());
         self::assertSame($service->fingerprint($email->canonical()), $email->fingerprint());
         self::assertSame(22, strlen($email->fingerprint()));

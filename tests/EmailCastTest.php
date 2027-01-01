@@ -90,6 +90,23 @@ final class EmailCastTest extends TestCase
         }
     }
 
+    public function testFullCastsPersistTheOriginalWithTheFoldedKeyAndItsFingerprint(): void
+    {
+        $this->configure(['fingerprint_key' => self::KEY]);
+        $original = "И\u{0306}осип@example.org";
+        $canonical = 'йосип@example.org';
+        foreach (self::CASTS as $cast) {
+            $model = $this->model($cast . ':full');
+            $model->email = $original;
+            self::assertSame([
+                'email' => $original,
+                'email_canonical' => $canonical,
+                'email_fingerprint' => $this->validator()->fingerprint($canonical, self::KEY),
+            ], $model->getAttributes());
+            self::assertSame($original, (string) $model->email);
+        }
+    }
+
     public function testFullWritesAndClearsThreeColumnsForTheCastedAttribute(): void
     {
         $this->configure(['fingerprint_key' => self::KEY]);

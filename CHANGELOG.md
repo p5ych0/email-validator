@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.3](https://github.com/p5ych0/email-validator/releases/tag/v0.2.3) (2027-01-01)
+
+- **Changed default.** The new `local_part_case` setting defaults to `unicode`. Review [the upgrade steps](https://github.com/p5ych0/email-validator/blob/v0.2.3/README.md#upgrading-to-023) before deploying. Recompute keys and stored fingerprints from originals and resolve collisions before updating indexes.
+- Choose `unicode` for full case folding and canonical normalization, `ascii` for additional ASCII lowercasing or `provider` for domain rules alone. A legacy `lowercase_ascii_local_part` value maps to `ascii` when true and `provider` when false unless the new setting is explicit.
+- Preserve the original local part for storage and SMTP. Cover Unicode equivalence, size limits, spoof checks and the IDNA path for `.укр` through DNS and SMTP.
+
 ## [0.2.2](https://github.com/p5ych0/email-validator/releases/tag/v0.2.2) (2027-01-01)
 
 - Add the optional `lowercase_ascii_local_part` setting for account comparisons and fingerprints. It defaults to `false` and preserves the submitted address for delivery.
