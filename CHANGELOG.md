@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.0](https://github.com/p5ych0/email-validator/releases/tag/v0.3.0) (2027-01-01)
+
+- Add optional Laravel Boost guidelines and the `p5ych0-email-validator` skill for signup validation, failure reasons and duplicate detection.
+- Keep validation behavior, comparison keys, fingerprints and runtime dependencies unchanged from 0.2.4.
+
 ## [0.2.4](https://github.com/p5ych0/email-validator/releases/tag/v0.2.4) (2027-01-01)
 
 - Read a `safe_email` failure code from Laravel's `failed()`, an optional `:reason` message placeholder or a rejected FormRequest field's `emailResult()`. Keep generic messages by default.

@@ -7,10 +7,10 @@
 [`p5ych0/email-validator`](https://packagist.org/packages/p5ych0/email-validator) validates signup addresses in Laravel and standalone PHP. **Keep the original address for delivery** and use a separate, provider-specific key to spot repeat signups.
 
 ```bash
-composer require "p5ych0/email-validator:^0.2.4"
+composer require "p5ych0/email-validator:^0.3.0"
 ```
 
-**New in 0.2.4**. Read [failure codes from the Laravel rule](#read-the-reason-from-safe_email), catch [ASCII lookalikes](#lookalikes-and-multilingual-tags) and `tempmail.com`, accept multilingual tags and [redact addresses in exception traces](#exception-traces).
+**New in 0.3.0**. [Laravel Boost](#laravel-boost) can now guide your coding agent through validating a signup, preserving the delivery address and comparing aliases.
 
 **Upgrading from before 0.2.3?** The default comparison mode is now `unicode`. [Check stored keys and fingerprints](#upgrading-to-023) before switching.
 
@@ -86,12 +86,12 @@ $result->reason();     // null
 Requires PHP 8.4 or later in the 8.x series and the `intl`, `mbstring`, `filter` and `hash` extensions. Supports Laravel 12 and 13. Enable `openssl` for SMTP with STARTTLS.
 
 ```bash
-composer require "p5ych0/email-validator:^0.2.4"
+composer require "p5ych0/email-validator:^0.3.0"
 ```
 
-If your constraint allows 0.2.4, run `composer update p5ych0/email-validator`. Otherwise use the `require` command above. When upgrading from a version before 0.2.3, review the [Unicode migration steps](#upgrading-to-023) first.
+If your constraint allows 0.3.0, run `composer update p5ych0/email-validator`. A `^0.2` constraint excludes 0.3.0. Use the `require` command above to switch. Upgrading from 0.2.4 keeps all validation defaults, comparison keys and fingerprints unchanged.
 
-Version 0.2.4 keeps the 0.2.3 comparison rules. Review existing addresses against the stricter spoof checks before deployment. Local parsing, fingerprinting and Eloquent casts can reject newly flagged lookalikes. The disposable-domain policy applies only when the disposable check runs.
+Coming from before 0.2.4? Review existing addresses against the [stricter spoof checks](#lookalikes-and-multilingual-tags). Local parsing, fingerprinting and Eloquent casts can reject newly flagged lookalikes. The disposable-domain policy applies only when the disposable check runs. For versions before 0.2.3, review the [Unicode migration steps](#upgrading-to-023) first.
 
 To install the tagged release directly from GitHub, register the repository before running the command above.
 
@@ -100,6 +100,23 @@ composer config repositories.p5ych0-email-validator vcs https://github.com/p5ych
 ```
 
 Laravel discovers the service provider, the `EmailValidator` facade and the `safe_email` rule. If discovery is disabled, register `P5ych0\EmailValidator\EmailValidationServiceProvider::class` in `bootstrap/providers.php`. The package has no migrations.
+
+### Laravel Boost
+
+In applications that support [Laravel Boost](https://laravel.com/docs/13.x/boost), the package includes optional [guidelines](resources/boost/guidelines/core.blade.php) and the [`p5ych0-email-validator` skill](resources/boost/skills/p5ych0-email-validator/SKILL.md). Validation works independently of Boost.
+
+For a new Boost setup, run these commands in your Laravel application after installing the validator.
+
+```bash
+composer require laravel/boost --dev
+php artisan boost:install
+```
+
+If Boost is already configured, run `php artisan boost:update --discover` when `php artisan help boost:update` lists that option. On versions with automatic discovery, run `php artisan boost:update` interactively. Select the package guidelines and skill when prompted.
+
+Try this prompt with your coding agent.
+
+> Use p5ych0-email-validator to validate signup emails in my FormRequest without network calls. Keep the original for verification mail. Add tests showing that Gmail aliases share a comparison key while dots on example.org stay significant.
 
 ### Publish the configuration
 
