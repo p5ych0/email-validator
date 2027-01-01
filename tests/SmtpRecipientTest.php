@@ -55,6 +55,18 @@ final class SmtpRecipientTest extends TestCase
         }
     }
 
+    public function testRecipientKeepsOriginalProviderTagAndCase(): void
+    {
+        $address = 'Jane.Doe+trial@Fastmail.fm';
+        $result = $this->dialogue(
+            self::REPLIES . "250 OK\r\n",
+            str_replace(self::ORIGINAL, $address, self::ENVELOPE),
+            $address,
+        );
+        self::assertSame('accepted', $result->recipientStatus());
+        self::assertSame('jane.doe@fastmail.fm', $result->canonical());
+    }
+
     public function testOnlyExplicitRecipientFailureBlocksRegistration(): void
     {
         $result = $this->dialogue(self::REPLIES . "550 5.1.1 Bad destination mailbox\r\n", self::ENVELOPE);
@@ -198,7 +210,8 @@ final class SmtpRecipientTest extends TestCase
     private static function dns(): MailDomainChecker
     {
         return new MailDomainChecker(static fn (string $host, int $type) => match ([$host, $type]) {
-            ['googlemail.com', DNS_MX], ['xn--bcher-kva.de', DNS_MX] => [['target' => 'mx.example.org.', 'pri' => 0]],
+            ['googlemail.com', DNS_MX], ['xn--bcher-kva.de', DNS_MX],
+            ['fastmail.fm', DNS_MX] => [['target' => 'mx.example.org.', 'pri' => 0]],
             ['mx.example.org', DNS_A] => [['ip' => '1.1.1.1'], ['ip' => '1.0.0.1']],
             ['mx.example.org', DNS_AAAA] => [],
             default => self::fail('Unexpected DNS query.'),

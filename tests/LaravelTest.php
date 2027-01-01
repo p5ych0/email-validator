@@ -166,6 +166,23 @@ final class LaravelTest extends TestCase
         self::assertSame('janedoe@proton.me', $validator->canonicalize('Jane-Doe+news@proton.me'));
     }
 
+    public function testFormRequestKeepsProviderKeysSeparateFromSubmittedValues(): void
+    {
+        [$app, $factory] = $this->bootProvider();
+        $data = ['email' => 'Jane.Doe+shop@OUTLOOK.com', 'backup' => 'Jane-Shop@yahoo.com'];
+        $form = $this->form($app, $factory, $data, [
+            'email' => 'safe_email:object,syntax',
+            'backup' => 'safe_email:string,syntax',
+        ]);
+        $form->validateResolved();
+
+        self::assertSame($data, $form->all());
+        self::assertSame($data['email'], $form->validated('email')->original());
+        self::assertSame('jane.doe@outlook.com', $form->validated('email')->canonical());
+        self::assertSame($data['backup'], $form->validated('backup'));
+        self::assertSame('jane-shop@yahoo.com', $form->emailResult('backup')->canonical());
+    }
+
     public function testServiceRegistrationAndPublishedConfiguration(): void
     {
         [$app] = $this->bootProvider();

@@ -7,7 +7,7 @@
 [`p5ych0/email-validator`](https://packagist.org/packages/p5ych0/email-validator) validates signup addresses in Laravel and standalone PHP. **Keep the original address for delivery** and use a separate, provider-specific key to spot repeat signups.
 
 ```bash
-composer require "p5ych0/email-validator:^0.2.0"
+composer require "p5ych0/email-validator:^0.2.1"
 ```
 
 ## Four addresses, three comparison keys
@@ -19,7 +19,7 @@ jane.doe@example.org     => jane.doe@example.org
 janedoe@example.org      => janedoe@example.org
 ```
 
-Gmail ignores dots and `+tags`. On a company domain, a dot can distinguish two mailboxes. The validator preserves both spellings on `example.org` by default. [Run this example locally](#run-the-four-address-example) or explore [Gmail, Proton Mail and custom domain rules](#canonical-addresses).
+Gmail ignores dots and `+tags`. On a company domain, a dot can distinguish two mailboxes. The validator preserves both spellings on `example.org` by default. [Run this example locally](#run-the-four-address-example) or explore [provider rules for Outlook, Yahoo, iCloud, Fastmail and more](#canonical-addresses).
 
 A matching key flags a possible repeat signup. Verify mailbox ownership before granting a trial, linking accounts or changing access.
 
@@ -82,10 +82,10 @@ $result->reason();     // null
 Requires PHP 8.4 or later in the 8.x series and the `intl`, `mbstring`, `filter` and `hash` extensions. Supports Laravel 12 and 13. Enable `openssl` for SMTP with STARTTLS.
 
 ```bash
-composer require "p5ych0/email-validator:^0.2.0"
+composer require "p5ych0/email-validator:^0.2.1"
 ```
 
-Upgrading from 0.1.x requires updating the Composer constraint. Existing requests keep string values and catch-all detection stays off. You can keep your published configuration and add only the settings you need.
+Upgrading from 0.1.x requires updating the Composer constraint. If your constraint already allows 0.2.1, use `composer update p5ych0/email-validator`. Review [changes to comparison keys](#canonical-addresses) before upgrading. You can keep your published configuration.
 
 To install the tagged release directly from GitHub, register the repository before running the command above.
 
@@ -340,13 +340,27 @@ Email canonicalization maps equivalent aliases to a single comparison key. Keep 
 $validator->canonicalize('Jane.Doe+promo@googlemail.com'); // janedoe@gmail.com
 $validator->canonicalize('Jane.Doe+promo@company.org');    // Jane.Doe+promo@company.org
 $validator->canonicalize('J_ane-D.oe+promo@proton.me');    // janedoe@proton.me
+$validator->canonicalize('Jane.Doe+promo@outlook.com');   // jane.doe@outlook.com
+$validator->canonicalize('Jane.Doe+promo@icloud.com');    // jane.doe@icloud.com
+$validator->canonicalize('Jane.Doe+promo@fastmail.fm');   // jane.doe@fastmail.fm
+$validator->canonicalize('Jane.Doe-shop@yahoo.com');      // jane.doe-shop@yahoo.com
 $validator->canonicalize('info@bücher.de');               // info@xn--bcher-kva.de
 ```
 
-- Gmail and Googlemail share the same fixed policy. Both map to `gmail.com`. Case, dots and the first plus sign with its suffix are ignored.
-- On `proton.me`, `protonmail.com`, `protonmail.ch` and `pm.me` the local part also ignores hyphens and underscores. The four domains remain separate.
-- Other domains keep the local part exactly as entered unless you configure a rule for that exact domain. An MX pointing to Google Workspace is insufficient evidence that dots are insignificant.
-- Domain names become lowercase ASCII using IDNA. Provider rules apply to the submitted domain. DNS and SMTP use that domain even when its canonical spelling differs.
+Rules match the **exact domain** after IDNA conversion to lowercase ASCII. Only `googlemail.com` maps to another domain. DNS and SMTP still use the submitted domain. Removing a tag drops the first `+` and everything after it.
+
+- **Gmail** (`gmail.com`, `googlemail.com`) lowercases the local part, removes tags and dots, and uses `gmail.com`.
+- **Proton Mail** (`proton.me`, `protonmail.com`, `protonmail.ch`, `pm.me`) lowercases and removes tags, dots, hyphens and underscores. Each domain keeps its own key.
+- **Outlook** (`outlook.com`, `hotmail.com`, `live.com`, `msn.com`), **Fastmail** (domains below) and **Mailbox** (`mailbox.org`) lowercase and remove tags. Dots, hyphens and underscores stay significant.
+- **iCloud** (`icloud.com`, `me.com`, `mac.com`) follows the same comparison policy as Outlook. Apple does not document plus addressing as a delivery guarantee. To keep tags, override the relevant domain with `['lowercase']`. Apple private relay addresses keep their original local part.
+- **HEY** (`hey.com`) and **Runbox** (`runbox.com`) remove tags and preserve case.
+- **Yahoo** (`yahoo.com`, `yahoo.co.uk`, `yahoo.fr`, `myyahoo.com`, `ymail.com`, `rocketmail.com`), **AOL** (`aol.com`) and **GMX** (`gmx.de`) lowercase only. A Yahoo disposable address uses a chosen nickname and a keyword. Removing `-shop` from `jane-shop@yahoo.com` could point to someone else's mailbox. Keep both hyphens and plus signs.
+
+The Fastmail rule covers `fastmail.ca`, `fastmail.cn`, `fastmail.com`, `fastmail.com.au`, `fastmail.fm`, `fastmail.im`, `fastmail.in`, `fastmail.jp`, `fastmail.mx`, `fastmail.net`, `fastmail.org`, `fastmail.to` and `fastmail.tw`. It does not rewrite subdomain addresses.
+
+All other domains preserve the local part unless configured explicitly. Subdomains, MX records and hosting providers never select a policy. A comparison key alone cannot establish mailbox ownership.
+
+**Upgrading from 0.2.0** can change canonical addresses and fingerprints for the newly covered domains. Recompute from the original addresses, check for collisions before updating unique indexes and resolve conflicts without automatically merging accounts.
 
 ### Custom domain rules
 
@@ -371,7 +385,7 @@ $validator->canonicalize('Jane.Doe+news@mail.example.net'); // JaneDoe+news@mail
 - `ignore_dots`, `ignore_dashes` and `ignore_underscores` remove `.`, `-` and `_` respectively.
 - `lowercase` converts the local part to lowercase.
 
-Only enable a transformation when the provider delivers the variants to the same mailbox. New domains leave built-in rules intact. An entry for a Proton Mail domain replaces that domain's rules. Gmail and Googlemail have a fixed policy and reject overrides. Review existing canonical addresses and fingerprints before changing a rule.
+Only enable a transformation when the provider delivers the variants to the same mailbox. Each entry replaces all rules for that domain. For example, `'icloud.com' => []` preserves the entire local part without changing `me.com` or `mac.com`. Gmail and Googlemail have a fixed policy and reject overrides. Review existing canonical addresses and fingerprints before changing a rule.
 
 ## Fingerprints
 
@@ -563,4 +577,9 @@ Compatibility note for PHP 8.6.1 with Illuminate 12.78.0. The package tests pass
 - [STARTTLS](https://www.rfc-editor.org/rfc/rfc3207.html), [SMTPUTF8](https://www.rfc-editor.org/rfc/rfc6531.html) and [enhanced mailbox status codes](https://www.rfc-editor.org/rfc/rfc3463.html#section-3.2)
 - [Gmail dots](https://support.google.com/mail/answer/7436150), [Googlemail](https://support.google.com/mail/answer/10313) and [plus tags](https://support.google.com/a/users/answer/9282734)
 - [Proton usernames](https://proton.me/support/change-username) and [Proton aliases](https://proton.me/support/addresses-and-aliases)
+- [Outlook.com tags](https://support.microsoft.com/en-us/outlook/send-email-from-a-different-address-in-outlook-com), [Microsoft personal email domains](https://support.microsoft.com/en-us/outlook/settings-for-imap4-access-to-microsoft-personal-email-accounts) and [Exchange Online configuration](https://learn.microsoft.com/en-us/exchange/recipients-in-exchange-online/plus-addressing-in-exchange-online)
+- [Yahoo disposable addresses](https://help.yahoo.com/kb/SLN28815.html) and [Yahoo domains](https://help.yahoo.com/kb/account/identify-domain-extension-yahoo-mail-sln36743.html)
+- [Apple address eligibility](https://support.apple.com/en-us/118230) and [observed iCloud tag behavior](https://apple.gadgethacks.com/how-to/create-unlimited-icloud-email-address-variations-take-total-control-over-your-icloud-mail-inbox-0385502/)
+- [Fastmail tags](https://www.fastmail.com/help/articles/360060591053/) and [Fastmail domains](https://www.fastmail.com/help/articles/6239365719055/)
+- [Mailbox extensions](https://kb.mailbox.org/en/private/e-mail/mail-extensions/), [HEY labels](https://help.hey.com/article/884-labels), [Runbox tags](https://help.runbox.com/subaddressing-plus-addressing/) and [observed case handling, Table 6.2](https://digital.ub.uni-paderborn.de/hs/download/pdf/6935745#page=42)
 - [IANA TLDs](https://data.iana.org/TLD/tlds-alpha-by-domain.txt), [SMTP](https://www.rfc-editor.org/rfc/rfc5321.html), [Null MX](https://www.rfc-editor.org/rfc/rfc7505.html) and [MD5 considerations](https://www.rfc-editor.org/rfc/rfc6151.html)
