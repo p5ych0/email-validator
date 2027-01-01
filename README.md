@@ -7,7 +7,7 @@
 [`p5ych0/email-validator`](https://packagist.org/packages/p5ych0/email-validator) validates signup addresses in Laravel and standalone PHP. **Keep the original address for delivery** and use a separate, provider-specific key to spot repeat signups.
 
 ```bash
-composer require "p5ych0/email-validator:^0.2.1"
+composer require "p5ych0/email-validator:^0.2.2"
 ```
 
 ## Four addresses, three comparison keys
@@ -82,10 +82,10 @@ $result->reason();     // null
 Requires PHP 8.4 or later in the 8.x series and the `intl`, `mbstring`, `filter` and `hash` extensions. Supports Laravel 12 and 13. Enable `openssl` for SMTP with STARTTLS.
 
 ```bash
-composer require "p5ych0/email-validator:^0.2.1"
+composer require "p5ych0/email-validator:^0.2.2"
 ```
 
-Upgrading from 0.1.x requires updating the Composer constraint. If your constraint already allows 0.2.1, use `composer update p5ych0/email-validator`. Review [changes to comparison keys](#canonical-addresses) before upgrading. You can keep your published configuration.
+Upgrading from 0.1.x requires updating the Composer constraint. If your constraint already allows 0.2.2, use `composer update p5ych0/email-validator`. You can keep your published configuration. Review [provider rules](#canonical-addresses) when upgrading from 0.2.0 and [account lookup settings](#case-insensitive-account-lookup-for-ascii) before enabling ASCII lowercasing.
 
 To install the tagged release directly from GitHub, register the repository before running the command above.
 
