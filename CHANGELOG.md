@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Apply built-in comparison rules to 31 additional exact domains, including Outlook, iCloud, Fastmail and Yahoo. Preserve the submitted address for delivery.
+- Keep Yahoo disposable nicknames and keywords intact. Keep the four Proton domains distinct and test the existing handling of dots, dashes, underscores, case and tags.
+- Canonical addresses and fingerprints may change on upgrade. Recompute from originals and review collisions before enforcing uniqueness. See [provider rules and overrides](README.md#canonical-addresses).
+
 ## [0.2.0](https://github.com/p5ych0/email-validator/releases/tag/v0.2.0) (2026-12-30)
 
 - Keep strings as the default. Choose string or immutable Email values for individual FormRequest fields with HasEmailValues and access the original validation result without repeating network checks.

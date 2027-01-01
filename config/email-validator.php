@@ -41,10 +41,12 @@ return [
     // Extra names checked by ICU for visually similar spellings.
     'protected_domains' => [],
 
-    // Add one list per exact domain. Subdomains need their own entries.
+    // Each entry replaces the built-in rules for one exact domain. Use [] to preserve its local part.
+    // Subdomains and custom domains hosted by the same provider need their own entries.
     // Available rules: lowercase, strip_plus, ignore_dots, ignore_dashes, ignore_underscores.
     // Use only transformations the provider treats as equivalent. Gmail and Googlemail are fixed.
     'domain_rules' => [
+        // 'icloud.com' => ['lowercase'], // Keep +tags on this domain only.
         // 'example.org' => ['lowercase', 'strip_plus'],
         // 'mail.example.net' => ['ignore_dots', 'ignore_dashes', 'ignore_underscores'],
     ],

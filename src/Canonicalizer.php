@@ -13,17 +13,21 @@ use P5ych0\EmailValidator\Exception\InvalidAddress;
 final readonly class Canonicalizer
 {
     private const array GMAIL_DOMAINS = ['gmail.com', 'googlemail.com'];
-    private const array GMAIL = ['strip_plus', 'ignore_dots', 'lowercase'];
-    private const array SEPARATORS = ['ignore_dots' => '.', 'ignore_dashes' => '-', 'ignore_underscores' => '_'];
-    private const array PROTON = [...self::GMAIL, 'ignore_dashes', 'ignore_underscores'];
-    private const array RULES = [
-        'gmail.com' => self::GMAIL,
-        'googlemail.com' => self::GMAIL,
-        'proton.me' => self::PROTON,
-        'protonmail.com' => self::PROTON,
-        'protonmail.ch' => self::PROTON,
-        'pm.me' => self::PROTON,
+    private const array PROTON_DOMAINS = ['proton.me', 'protonmail.com', 'protonmail.ch', 'pm.me'];
+    private const array TAGGED = ['strip_plus', 'lowercase'];
+    private const array TAGGED_DOMAINS = [
+        'outlook.com', 'hotmail.com', 'live.com', 'msn.com',
+        'icloud.com', 'me.com', 'mac.com',
+        'fastmail.ca', 'fastmail.cn', 'fastmail.com', 'fastmail.com.au', 'fastmail.fm',
+        'fastmail.im', 'fastmail.in', 'fastmail.jp', 'fastmail.mx', 'fastmail.net',
+        'fastmail.org', 'fastmail.to', 'fastmail.tw', 'mailbox.org',
     ];
+    // Yahoo's disposable nickname can differ from the account name. Keep the entire local part.
+    private const array CASE_ONLY_DOMAINS = [
+        'yahoo.com', 'yahoo.co.uk', 'yahoo.fr', 'myyahoo.com', 'ymail.com', 'rocketmail.com',
+        'aol.com', 'gmx.de',
+    ];
+    private const array SEPARATORS = ['ignore_dots' => '.', 'ignore_dashes' => '-', 'ignore_underscores' => '_'];
 
     private array $rules;
     private SpoofGuard $guard;
@@ -31,7 +35,11 @@ final readonly class Canonicalizer
     public function __construct(array $domainRules, array $protectedDomains)
     {
         $options = ['strip_plus', 'lowercase', ...array_keys(self::SEPARATORS)];
-        $policies = self::RULES;
+        $policies = array_fill_keys(self::GMAIL_DOMAINS, [...self::TAGGED, 'ignore_dots'])
+            + array_fill_keys(self::PROTON_DOMAINS, [...self::TAGGED, 'ignore_dots', 'ignore_dashes', 'ignore_underscores'])
+            + array_fill_keys(self::TAGGED_DOMAINS, self::TAGGED)
+            + array_fill_keys(['hey.com', 'runbox.com'], ['strip_plus'])
+            + array_fill_keys(self::CASE_ONLY_DOMAINS, ['lowercase']);
         foreach ($domainRules as $domain => $rules) {
             $domain = DomainName::ascii($domain);
             if (in_array($domain, self::GMAIL_DOMAINS, true)) {
@@ -46,7 +54,8 @@ final readonly class Canonicalizer
 
         $this->rules = $policies;
         $this->guard = new SpoofGuard(array_merge(
-            array_keys(self::RULES),
+            self::GMAIL_DOMAINS,
+            self::PROTON_DOMAINS,
             ['outlook.com', 'hotmail.com', 'icloud.com', 'yahoo.com'],
             $protectedDomains
         ));
